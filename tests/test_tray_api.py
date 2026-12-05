@@ -130,7 +130,7 @@ class TestZapretDeckApi(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(status)
         self.assertFalse(status.get("zapret_enabled"))
         self.assertEqual(status.get("current_strategy_name"), "Test Strategy")
-        self.assertEqual(status.get("version"), "1.2.1")
+        self.assertEqual(status.get("version"), "1.3.0")
 
     async def test_daemon_strategies(self):
         strategies = await asyncio.to_thread(self.client.get_strategies)
