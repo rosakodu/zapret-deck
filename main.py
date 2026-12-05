@@ -38,6 +38,7 @@ from zapret_deck.autotune import AutotuneManager, inject_ttl
 from zapret_deck.diagnostics import run_system_diagnostics, check_nfqueue_status
 from zapret_deck.gamefilter import GameFilterManager
 from zapret_deck.remote_fetcher import RemoteFetcher
+from zapret_deck import discord_fixer
 from tray.desktop_integration import (
     set_autostart,
     get_desktop_integration_status,
@@ -124,10 +125,15 @@ class Plugin:
                     if isinstance(custom, list):
                         for item in custom:
                             if isinstance(item, dict) and "name" in item and "args" in item:
-                                strategies.append({
-                                    "name": f"{item['name']} [User]",
-                                    "args": item["args"]
-                                })
+                                gen = item.get("generation")
+                                label = f"{item['name']} [v2] [User]" if gen == "v2" else f"{item['name']} [User]"
+                                entry = {
+                                    "name": label,
+                                    "args": item["args"],
+                                }
+                                if gen:
+                                    entry["generation"] = gen
+                                strategies.append(entry)
             except Exception as e:
                 decky.logger.error(f"Failed to load custom strategies: {e}")
         return strategies
@@ -316,10 +322,9 @@ class Plugin:
             updated_strats = []
             for s in all_strats:
                 if s["name"] == autotuned_name:
-                    updated_strats.append({
-                        "name": f"{s['name']} (Auto)",
-                        "args": s["args"]
-                    })
+                    updated = dict(s)
+                    updated["name"] = f"{s['name']} (Auto)"
+                    updated_strats.append(updated)
                 else:
                     updated_strats.append(s)
             return updated_strats
@@ -520,26 +525,31 @@ class Plugin:
         }
 
     @_rpc
-    async def get_available_fakes(self) -> dict:
-        """Возвращает список всех доступных .bin фейков и активный Discord UDP фейк"""
-        fakes = self.zapret_manager.fakes_manager.list_available_fakes()
-        active = self.zapret_manager.fakes_manager.get_active_fake()
+    async def get_available_fakes(self, target: str = "discord") -> dict:
+        """Возвращает список всех доступных .bin фейков и активный UDP фейк (discord или game)"""
+        norm_target = self.zapret_manager.fakes_manager._normalize_target(target)
+        fakes = self.zapret_manager.fakes_manager.list_available_fakes(target=norm_target)
+        active = self.zapret_manager.fakes_manager.get_active_fake(target=norm_target)
         return {
             "success": True,
+            "target": norm_target,
             "fakes": fakes,
             "active_fake": active,
+            "active_game_fake": self.zapret_manager.fakes_manager.get_active_fake(target="game"),
         }
 
     @_rpc
-    async def set_active_fake(self, fake_name: str) -> dict:
-        """Устанавливает активный Discord UDP фейк и перезапускает zapret при необходимости"""
-        success = self.zapret_manager.fakes_manager.set_active_fake(fake_name)
+    async def set_active_fake(self, fake_name: str, target: str = "discord") -> dict:
+        """Устанавливает активный UDP фейк ('discord' или 'game') и перезапускает zapret при необходимости"""
+        norm_target = self.zapret_manager.fakes_manager._normalize_target(target)
+        success = self.zapret_manager.fakes_manager.set_active_fake(fake_name, target=norm_target)
         if success and self.settings.get("zapret_enabled", False):
             strategy = self.settings.get("current_strategy", DEFAULT_STRATEGIES[0]["args"])
             self.zapret_manager.start(strategy, HOSTLIST_FILE)
         return {
             "success": success,
             "active_fake": fake_name,
+            "target": norm_target,
         }
 
     @_rpc
@@ -592,7 +602,11 @@ class Plugin:
         if self.settings.get("zapret_enabled", False):
             strategy = self.settings.get("current_strategy", DEFAULT_STRATEGIES[0]["args"])
             parsed = self.zapret_manager.parse_strategy(strategy)
-            self.zapret_manager.setup_nftables(parsed.tcp_ports, parsed.udp_ports)
+            self.zapret_manager.setup_nftables(
+                parsed.tcp_ports,
+                parsed.udp_ports,
+                generation=getattr(parsed, "generation", "v1"),
+            )
 
         return {
             "success": True,
@@ -600,10 +614,41 @@ class Plugin:
         }
 
     @_rpc
-    async def sync_remote_strategies(self, repo: str = None, branch: str = None) -> dict:
-        """Загружает свежие .bat стратегии из GitHub репозитория в custom_strategies.json"""
-        res = self.remote_fetcher.sync(repo=repo, branch=branch, merge=True)
+    async def sync_remote_strategies(
+        self, repo: str = None, branch: str = None, generation: str = "v1"
+    ) -> dict:
+        """Загружает свежие .bat стратегии (v1 или v2) из GitHub репозитория в custom_strategies.json"""
+        gen = (generation or "v1").strip().lower()
+        if gen not in ("v1", "v2"):
+            return {"success": False, "error": f"Invalid generation: {generation}"}
+
+        if gen == "v2":
+            kwargs = {"repo": repo, "merge": True}
+            if branch:
+                kwargs["tag"] = branch
+            res = await asyncio.to_thread(self.remote_fetcher.sync_v2, **kwargs)
+        else:
+            res = await asyncio.to_thread(
+                self.remote_fetcher.sync, repo=repo, branch=branch, merge=True
+            )
+
+        if os.path.isdir("/home/deck") and os.path.isfile(CUSTOM_STRATEGIES_FILE):
+            try:
+                import shutil
+                shutil.chown(CUSTOM_STRATEGIES_FILE, user="deck", group="deck")
+            except Exception:
+                pass
         return res
+
+    @_rpc
+    async def get_discord_openh264_status(self) -> dict:
+        """Возвращает статус закреплённой библиотеки OpenH264 в профилях Discord"""
+        return await asyncio.to_thread(discord_fixer.get_discord_openh264_status)
+
+    @_rpc
+    async def fix_discord_openh264(self, restart: bool = False) -> dict:
+        """Скачивает, проверяет SHA-256 и устанавливает OpenH264 в профили Discord"""
+        return await asyncio.to_thread(discord_fixer.fix_discord_openh264, restart=bool(restart))
 
     @_rpc
     async def update_resources(self) -> dict:

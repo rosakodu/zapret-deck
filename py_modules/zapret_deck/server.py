@@ -216,6 +216,39 @@ class ZapretDeckApiServer:
             res = await self.plugin.generate_warp()
             return 200, res
 
+        # ── GET /api/discord_openh264_status ──
+        if method == "GET" and path == "/api/discord_openh264_status":
+            res = await self.plugin.get_discord_openh264_status()
+            return 200, res
+
+        # ── POST /api/fix_discord_openh264 ──
+        if method == "POST" and path == "/api/fix_discord_openh264":
+            restart_raw = data.get("restart", False)
+            if not isinstance(restart_raw, bool):
+                return 400, {"error": "Invalid restart flag: expected boolean"}
+            res = await self.plugin.fix_discord_openh264(restart=restart_raw)
+            return 200, res
+
+        # ── POST /api/sync_strategies ──
+        if method == "POST" and path == "/api/sync_strategies":
+            repo = data.get("repo")
+            branch = data.get("branch")
+            generation = data.get("generation") or "v1"
+            if repo is not None and not isinstance(repo, str):
+                return 400, {"error": "Invalid repo: expected string"}
+            if branch is not None and not isinstance(branch, str):
+                return 400, {"error": "Invalid branch: expected string"}
+            if not isinstance(generation, str) or generation.strip().lower() not in ("v1", "v2"):
+                return 400, {"error": f"Invalid generation: {generation}"}
+            clean_repo = repo.strip() or None if isinstance(repo, str) else None
+            clean_branch = branch.strip() or None if isinstance(branch, str) else None
+            res = await self.plugin.sync_remote_strategies(
+                repo=clean_repo,
+                branch=clean_branch,
+                generation=generation.strip().lower(),
+            )
+            return 200, res
+
         # ── GET /api/desktop/status ──
         if method == "GET" and path == "/api/desktop/status":
             from tray.desktop_integration import get_desktop_integration_status

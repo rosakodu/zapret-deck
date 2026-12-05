@@ -27,9 +27,13 @@ cp -r dist/* "${BUILD_DIR}/${PLUGIN_NAME}/dist/"
 
 mkdir -p "${BUILD_DIR}/${PLUGIN_NAME}/bin"
 cp -r bin/* "${BUILD_DIR}/${PLUGIN_NAME}/bin/"
+chmod +x "${BUILD_DIR}/${PLUGIN_NAME}/bin/nfqws" "${BUILD_DIR}/${PLUGIN_NAME}/bin/nfqws2" "${BUILD_DIR}/${PLUGIN_NAME}/bin/usque"
 
 mkdir -p "${BUILD_DIR}/${PLUGIN_NAME}/lists"
 cp -r lists/* "${BUILD_DIR}/${PLUGIN_NAME}/lists/"
+
+mkdir -p "${BUILD_DIR}/${PLUGIN_NAME}/lua"
+cp -r lua/* "${BUILD_DIR}/${PLUGIN_NAME}/lua/"
 
 mkdir -p "${BUILD_DIR}/${PLUGIN_NAME}/py_modules"
 cp -r py_modules/* "${BUILD_DIR}/${PLUGIN_NAME}/py_modules/"

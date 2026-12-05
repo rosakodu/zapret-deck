@@ -28,6 +28,25 @@ interface StatusInfo {
 interface StrategyInfo {
   name: string;
   args: string;
+  generation?: string;
+}
+
+interface FixDiscordResult {
+  success: boolean;
+  status?: string;
+  profiles_found?: number;
+  already_ok?: number;
+  patched?: number;
+  error?: string | null;
+}
+
+interface SyncStrategiesResult {
+  success: boolean;
+  count?: number;
+  downloaded_count?: number;
+  ref?: string;
+  generations?: string[];
+  error?: string;
 }
 
 const getStatus = callable<[], StatusInfo>("get_status");
@@ -38,6 +57,8 @@ const generateWarp = callable<[], { success: boolean }>("generate_warp");
 const startAutotune = callable<[], { success: boolean; error?: string }>("start_autotune");
 const getSteamLanguage = callable<[], string>("get_steam_language");
 const updateResources = callable<[], { success: boolean; updated_lists: number }>("update_resources");
+const fixDiscordOpenh264 = callable<[boolean], FixDiscordResult>("fix_discord_openh264");
+const syncRemoteStrategies = callable<[string | null, string | null, string], SyncStrategiesResult>("sync_remote_strategies");
 const openUrl = callable<[string], { success: boolean }>("open_url");
 const getDesktopTrayStatus = callable<[], { enabled: boolean; autostart: boolean }>("get_desktop_tray_status");
 const setDesktopTrayEnabled = callable<[boolean], { success: boolean; enabled: boolean }>("set_desktop_tray_enabled");
@@ -71,6 +92,10 @@ type TranslationKeys =
   | "appliedStrategy"
   | "updateResources"
   | "updating"
+  | "fixDiscordStreams"
+  | "fixingDiscordStreams"
+  | "fetchV2Strategies"
+  | "fetchingV2Strategies"
   | "language"
   | "support"
   | "desktopTitle"
@@ -107,6 +132,10 @@ const translations: Record<string, Record<TranslationKeys, string>> = {
     appliedStrategy: "Applied strategy",
     updateResources: "Update Lists & Strategies",
     updating: "Updating...",
+    fixDiscordStreams: "Fix Discord Streams (OpenH264)",
+    fixingDiscordStreams: "Fixing Discord (OpenH264)...",
+    fetchV2Strategies: "Fetch v2 Strategies (nfqws2)",
+    fetchingV2Strategies: "Fetching v2 Strategies...",
     language: "Language",
     support: "Support",
     desktopTitle: "Desktop Mode",
@@ -142,6 +171,10 @@ const translations: Record<string, Record<TranslationKeys, string>> = {
     appliedStrategy: "Применена стратегия",
     updateResources: "Обновить списки и стратегии",
     updating: "Обновление...",
+    fixDiscordStreams: "Починить стримы Discord (OpenH264)",
+    fixingDiscordStreams: "Исправление OpenH264...",
+    fetchV2Strategies: "Загрузить стратегии v2 (nfqws2)",
+    fetchingV2Strategies: "Загрузка стратегий v2...",
     language: "Язык",
     support: "Поддержка",
     desktopTitle: "Режим рабочего стола",
@@ -177,6 +210,10 @@ const translations: Record<string, Record<TranslationKeys, string>> = {
     appliedStrategy: "Застосовано стратегію",
     updateResources: "Оновити списки та стратегії",
     updating: "Оновлення...",
+    fixDiscordStreams: "Виправити стріми Discord (OpenH264)",
+    fixingDiscordStreams: "Виправлення OpenH264...",
+    fetchV2Strategies: "Завантажити стратегії v2 (nfqws2)",
+    fetchingV2Strategies: "Завантаження стратегій v2...",
     language: "Мова",
     support: "Підтримка",
     desktopTitle: "Режим робочого столу",
@@ -212,6 +249,10 @@ const translations: Record<string, Record<TranslationKeys, string>> = {
     appliedStrategy: "Uygulanan strateji",
     updateResources: "Listeleri ve Stratejileri Güncelle",
     updating: "Güncelleniyor...",
+    fixDiscordStreams: "Discord Yayınlarını Düzelt (OpenH264)",
+    fixingDiscordStreams: "OpenH264 düzeltiliyor...",
+    fetchV2Strategies: "v2 Stratejilerini İndir (nfqws2)",
+    fetchingV2Strategies: "v2 stratejileri indiriliyor...",
     language: "Dil",
     support: "Destek",
     desktopTitle: "Masaüstü Modu",
@@ -247,6 +288,10 @@ const translations: Record<string, Record<TranslationKeys, string>> = {
     appliedStrategy: "تم تطبيق الاستراتيجية",
     updateResources: "تحديث القوائم والاستراتيجيات",
     updating: "جاري التحديث...",
+    fixDiscordStreams: "إصلاح بث Discord (OpenH264)",
+    fixingDiscordStreams: "جاري إصلاح OpenH264...",
+    fetchV2Strategies: "تنزيل استراتيجيات v2 (nfqws2)",
+    fetchingV2Strategies: "جاري تنزيل استراتيجيات v2...",
     language: "اللغة",
     support: "الدعم",
     desktopTitle: "وضع سطح المكتب",
@@ -282,6 +327,10 @@ const translations: Record<string, Record<TranslationKeys, string>> = {
     appliedStrategy: "استراتژی اعمال شد",
     updateResources: "بروزرسانی لیست‌ها و استراتژی‌ها",
     updating: "در حال بروزرسانی...",
+    fixDiscordStreams: "رفع مشکل استریم Discord (OpenH264)",
+    fixingDiscordStreams: "در حال رفع مشکل OpenH264...",
+    fetchV2Strategies: "دریافت استراتژی‌های v2 (nfqws2)",
+    fetchingV2Strategies: "در حال دریافت استراتژی‌های v2...",
     language: "زبان",
     support: "پشتیبانی",
     desktopTitle: "حالت دسکتاپ",
@@ -317,6 +366,10 @@ const translations: Record<string, Record<TranslationKeys, string>> = {
     appliedStrategy: "استراتژی اعمال شد",
     updateResources: "بروزرسانی لیست‌ها و استراتژی‌ها",
     updating: "در حال بروزرسانی...",
+    fixDiscordStreams: "رفع مشکل استریم Discord (OpenH264)",
+    fixingDiscordStreams: "در حال رفع مشکل OpenH264...",
+    fetchV2Strategies: "دریافت استراتژی‌های v2 (nfqws2)",
+    fetchingV2Strategies: "در حال دریافت استراتژی‌های v2...",
     language: "زبان",
     support: "پشتیبانی",
     desktopTitle: "حالت دسکتاپ",
@@ -352,6 +405,10 @@ const translations: Record<string, Record<TranslationKeys, string>> = {
     appliedStrategy: "已应用策略",
     updateResources: "更新域名列表与策略",
     updating: "更新中...",
+    fixDiscordStreams: "修复 Discord 直播 (OpenH264)",
+    fixingDiscordStreams: "正在修复 OpenH264...",
+    fetchV2Strategies: "获取 v2 策略 (nfqws2)",
+    fetchingV2Strategies: "正在获取 v2 策略...",
     language: "语言",
     support: "支持",
     desktopTitle: "桌面模式",
@@ -387,6 +444,10 @@ const translations: Record<string, Record<TranslationKeys, string>> = {
     appliedStrategy: "已應用策略",
     updateResources: "更新網網域名稱列表與策略",
     updating: "更新中...",
+    fixDiscordStreams: "修復 Discord 直播 (OpenH264)",
+    fixingDiscordStreams: "正在修復 OpenH264...",
+    fetchV2Strategies: "獲取 v2 策略 (nfqws2)",
+    fetchingV2Strategies: "正在獲取 v2 策略...",
     language: "語言",
     support: "支援",
     desktopTitle: "桌面模式",
@@ -403,6 +464,8 @@ const Content = () => {
   const [lang, setLang] = useState<string>("english");
   const [loadingWarp, setLoadingWarp] = useState<boolean>(false);
   const [updatingResources, setUpdatingResources] = useState<boolean>(false);
+  const [fixingDiscord, setFixingDiscord] = useState<boolean>(false);
+  const [fetchingV2, setFetchingV2] = useState<boolean>(false);
   const [strategiesExpanded, setStrategiesExpanded] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<boolean>(false);
   const [trayEnabled, setTrayEnabled] = useState<boolean>(true);
@@ -555,6 +618,65 @@ const Content = () => {
       console.error(e);
     } finally {
       setUpdatingResources(false);
+    }
+  };
+
+  const handleFixDiscordOpenh264 = async () => {
+    setFixingDiscord(true);
+    try {
+      const res = await fixDiscordOpenh264(false);
+      if (res.success) {
+        const summary =
+          res.status === "already_ok"
+            ? `OK (${res.already_ok ?? 0}/${res.profiles_found ?? 0})`
+            : `${res.patched ?? 0}/${res.profiles_found ?? 0}`;
+        toaster.toast({
+          title: t.pluginTitle,
+          body: `${t.fixDiscordStreams}: ${t.success} (${summary})`,
+        });
+      } else {
+        toaster.toast({
+          title: t.error,
+          body: res.error || t.error,
+        });
+      }
+    } catch (e) {
+      console.error(e);
+      toaster.toast({
+        title: t.error,
+        body: String(e),
+      });
+    } finally {
+      setFixingDiscord(false);
+    }
+  };
+
+  const handleFetchV2Strategies = async () => {
+    setFetchingV2(true);
+    try {
+      const res = await syncRemoteStrategies(null, null, "v2");
+      if (res.success) {
+        const downloaded = res.downloaded_count ?? res.count ?? 0;
+        const strats = await getStrategies();
+        setStrategies(strats || []);
+        toaster.toast({
+          title: t.pluginTitle,
+          body: `${t.fetchV2Strategies}: ${downloaded}`,
+        });
+      } else {
+        toaster.toast({
+          title: t.error,
+          body: res.error || t.error,
+        });
+      }
+    } catch (e) {
+      console.error(e);
+      toaster.toast({
+        title: t.error,
+        body: String(e),
+      });
+    } finally {
+      setFetchingV2(false);
     }
   };
 
@@ -751,6 +873,26 @@ const Content = () => {
           disabled={updatingResources}
         >
           {updatingResources ? t.updating : t.updateResources}
+        </ButtonItem>
+      </PanelSectionRow>
+
+      <PanelSectionRow>
+        <ButtonItem
+          layout="below"
+          onClick={handleFetchV2Strategies}
+          disabled={fetchingV2}
+        >
+          {fetchingV2 ? t.fetchingV2Strategies : t.fetchV2Strategies}
+        </ButtonItem>
+      </PanelSectionRow>
+
+      <PanelSectionRow>
+        <ButtonItem
+          layout="below"
+          onClick={handleFixDiscordOpenh264}
+          disabled={fixingDiscord}
+        >
+          {fixingDiscord ? t.fixingDiscordStreams : t.fixDiscordStreams}
         </ButtonItem>
       </PanelSectionRow>
 

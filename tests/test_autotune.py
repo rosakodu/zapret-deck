@@ -83,6 +83,18 @@ class TestAutotune(unittest.TestCase):
         self.assertIn("--dpi-desync-ttl=1", inject_ttl(strat1, -5))
         self.assertIn("--dpi-desync-ttl=255", inject_ttl(strat1, 999))
 
+        # 5. v2 (nfqws2) strategy TTL injection preserves quotes and removes v1 TTL flags
+        strat_v2 = (
+            '--lua-init="@%LUA%blobs.lua" --name="Discord media" --filter-udp=443 '
+            '--dpi-desync-ttl=9 --lua-desync=fake:blob=quic_google:ip_ttl=4'
+        )
+        res_v2 = inject_ttl(strat_v2, 6)
+        self.assertIn('--lua-init="@%LUA%blobs.lua"', res_v2)
+        self.assertIn('--name="Discord media"', res_v2)
+        self.assertIn("--lua-desync=fake:blob=quic_google:ip_autottl=1,6-20:ip6_autottl=1,6-20", res_v2)
+        self.assertNotIn("--dpi-desync-ttl=", res_v2)
+        self.assertNotIn("ip_ttl=4", res_v2)
+
     @patch("ssl.SSLContext.wrap_socket")
     @patch("socket.socket")
     @patch("socket.getaddrinfo")
@@ -563,6 +575,36 @@ class TestMultiprotocolAutotune(unittest.TestCase):
         # StratHiddenAd's NotAdvertised must become Unknown -> strategy must NOT pass
         self.assertFalse(by_name["StratHiddenAd"]["success"])
         self.assertEqual(by_name["StratHiddenAd"]["protocols"]["quic"], "Unknown")
+
+    @patch("zapret_deck.autotune.test_connectivity")
+    def test_v2_rank_and_ttl_tune(self, mock_test):
+        mock_mgr = MagicMock()
+        v2_args = '--lua-init="@%LUA%blobs.lua" --filter-udp=443 --lua-desync=fake:blob=ACTIVE_GAME'
+
+        def rank_side_effect(targets, **kwargs):
+            return {"success": True, "success_rate": 1.0, "avg_latency_ms": 20.0}
+
+        mock_test.side_effect = rank_side_effect
+        auto_mgr = AutotuneManager(zapret_manager=mock_mgr)
+        ranked = auto_mgr.rank_strategies(
+            [{"name": "Flowseal v2", "args": v2_args}],
+            delay_after_start=0.0,
+        )
+        self.assertEqual(ranked[0]["generation"], "v2")
+        self.assertTrue(ranked[0]["success"])
+
+        def ttl_side_effect(targets, **kwargs):
+            cur = mock_mgr.start.call_args[0][0]
+            if "ip_autottl=1,5-20" in cur:
+                return {"success": True, "success_rate": 1.0, "avg_latency_ms": 18.0}
+            return {"success": False, "success_rate": 0.0, "avg_latency_ms": 0.0}
+
+        mock_test.side_effect = ttl_side_effect
+        ttl_res = auto_mgr.tune_ttl(v2_args, ttl_range=[4, 5, 6], delay_after_start=0.0)
+        self.assertTrue(ttl_res["success"])
+        self.assertEqual(ttl_res["best_ttl"], 5)
+        self.assertIn("ip_autottl=1,5-20:ip6_autottl=1,5-20", ttl_res["best_strategy_args"])
+        self.assertNotIn("--dpi-desync-ttl", ttl_res["best_strategy_args"])
 
 
 if __name__ == "__main__":

@@ -99,10 +99,30 @@ class TestRpcMethods(unittest.IsolatedAsyncioTestCase):
         res = await self.plugin.set_active_fake("quic_sample.bin")
         self.assertTrue(res["success"])
         self.assertEqual(res["active_fake"], "quic_sample.bin")
+        self.assertEqual(res["target"], "discord")
 
         # Verify active fake file exists
         active_path = os.path.join(self.plugin_dir, "bin", "ACTIVE_DISCORD_UDP.bin")
         self.assertTrue(os.path.isfile(active_path))
+
+    async def test_set_active_fake_game_target(self):
+        res = await self.plugin.set_active_fake("quic_sample.bin", target="game")
+        self.assertTrue(res["success"])
+        self.assertEqual(res["active_fake"], "quic_sample.bin")
+        self.assertEqual(res["target"], "game")
+
+        game_path = os.path.join(self.plugin_dir, "bin", "ACTIVE_GAME_UDP.bin")
+        discord_path = os.path.join(self.plugin_dir, "bin", "ACTIVE_DISCORD_UDP.bin")
+        self.assertTrue(os.path.isfile(game_path))
+        self.assertFalse(os.path.exists(discord_path))
+
+        fakes_res = await self.plugin.get_available_fakes(target="game")
+        self.assertTrue(fakes_res["success"])
+        self.assertEqual(fakes_res["target"], "game")
+        self.assertEqual(fakes_res["active_fake"]["name"], "ACTIVE_GAME_UDP.bin")
+
+        bad = await self.plugin.set_active_fake("quic_sample.bin", target="invalid")
+        self.assertFalse(bad["success"])
 
     async def test_parse_bat_strategy(self):
         bat = """@echo off
@@ -215,6 +235,71 @@ start "zapret" /min "%BIN%winws.exe" ^
         self.assertTrue(res["success"])
         self.assertEqual(res["count"], 3)
         mock_sync.assert_called_once_with(repo="test/repo", branch=None, merge=True)
+
+    @patch("zapret_deck.remote_fetcher.RemoteFetcher.sync_v2")
+    async def test_sync_remote_strategies_v2_rpc(self, mock_sync_v2):
+        mock_sync_v2.return_value = {
+            "success": True,
+            "count": 2,
+            "downloaded_count": 2,
+            "ref": "2.0.0",
+            "generations": ["v2"],
+            "strategies": [{"name": "general", "args": "--lua-init=@%LUA%blobs.lua", "generation": "v2"}],
+        }
+        res = await self.plugin.sync_remote_strategies(generation="v2")
+        self.assertTrue(res["success"])
+        self.assertEqual(res["downloaded_count"], 2)
+        mock_sync_v2.assert_called_once_with(repo=None, merge=True)
+
+        mock_sync_v2.reset_mock()
+        res_branch = await self.plugin.sync_remote_strategies(repo="Flowseal/zapret-discord-youtube", branch="2.0.1", generation="v2")
+        self.assertTrue(res_branch["success"])
+        mock_sync_v2.assert_called_once_with(repo="Flowseal/zapret-discord-youtube", tag="2.0.1", merge=True)
+
+        bad = await self.plugin.sync_remote_strategies(generation="v3")
+        self.assertFalse(bad["success"])
+
+        # Verify custom_strategies.json with generation=v2 surfaces cleanly in get_strategies/get_status
+        import json as _json
+        with open(main.CUSTOM_STRATEGIES_FILE, "w", encoding="utf-8") as f:
+            _json.dump([{"name": "general", "args": "--lua-init=@%LUA%blobs.lua", "generation": "v2"}], f)
+        all_strats = await self.plugin.get_strategies()
+        v2_items = [s for s in all_strats if s["name"] == "general [v2] [User]"]
+        self.assertEqual(len(v2_items), 1)
+        self.assertEqual(v2_items[0]["generation"], "v2")
+
+    @patch("zapret_deck.discord_fixer.fix_discord_openh264")
+    @patch("zapret_deck.discord_fixer.get_discord_openh264_status")
+    async def test_discord_openh264_rpc(self, mock_status, mock_fix):
+        mock_status.return_value = {
+            "success": True,
+            "status": "needs_fix",
+            "profiles_found": 1,
+            "already_ok": 0,
+            "patched": 0,
+            "paths": [],
+            "error": None,
+        }
+        mock_fix.return_value = {
+            "success": True,
+            "status": "patched",
+            "profiles_found": 1,
+            "already_ok": 0,
+            "patched": 1,
+            "paths": ["/home/deck/.var/app/com.discordapp.Discord/config/discord/1.0.9/modules/discord_voice/libopenh264-2.3.1-linux64.7.so"],
+            "error": None,
+            "restarted": True,
+        }
+
+        st = await self.plugin.get_discord_openh264_status()
+        self.assertTrue(st["success"])
+        self.assertEqual(st["status"], "needs_fix")
+        mock_status.assert_called_once_with()
+
+        fx = await self.plugin.fix_discord_openh264(restart=True)
+        self.assertTrue(fx["success"])
+        self.assertEqual(fx["patched"], 1)
+        mock_fix.assert_called_once_with(restart=True)
 
 
 if __name__ == "__main__":

@@ -91,6 +91,8 @@ const generateWarp = callable("generate_warp");
 const startAutotune = callable("start_autotune");
 const getSteamLanguage = callable("get_steam_language");
 const updateResources = callable("update_resources");
+const fixDiscordOpenh264 = callable("fix_discord_openh264");
+const syncRemoteStrategies = callable("sync_remote_strategies");
 const openUrl = callable("open_url");
 const getDesktopTrayStatus = callable("get_desktop_tray_status");
 const setDesktopTrayEnabled = callable("set_desktop_tray_enabled");
@@ -124,6 +126,10 @@ const translations = {
         appliedStrategy: "Applied strategy",
         updateResources: "Update Lists & Strategies",
         updating: "Updating...",
+        fixDiscordStreams: "Fix Discord Streams (OpenH264)",
+        fixingDiscordStreams: "Fixing Discord (OpenH264)...",
+        fetchV2Strategies: "Fetch v2 Strategies (nfqws2)",
+        fetchingV2Strategies: "Fetching v2 Strategies...",
         language: "Language",
         support: "Support",
         desktopTitle: "Desktop Mode",
@@ -159,6 +165,10 @@ const translations = {
         appliedStrategy: "Применена стратегия",
         updateResources: "Обновить списки и стратегии",
         updating: "Обновление...",
+        fixDiscordStreams: "Починить стримы Discord (OpenH264)",
+        fixingDiscordStreams: "Исправление OpenH264...",
+        fetchV2Strategies: "Загрузить стратегии v2 (nfqws2)",
+        fetchingV2Strategies: "Загрузка стратегий v2...",
         language: "Язык",
         support: "Поддержка",
         desktopTitle: "Режим рабочего стола",
@@ -194,6 +204,10 @@ const translations = {
         appliedStrategy: "Застосовано стратегію",
         updateResources: "Оновити списки та стратегії",
         updating: "Оновлення...",
+        fixDiscordStreams: "Виправити стріми Discord (OpenH264)",
+        fixingDiscordStreams: "Виправлення OpenH264...",
+        fetchV2Strategies: "Завантажити стратегії v2 (nfqws2)",
+        fetchingV2Strategies: "Завантаження стратегій v2...",
         language: "Мова",
         support: "Підтримка",
         desktopTitle: "Режим робочого столу",
@@ -229,6 +243,10 @@ const translations = {
         appliedStrategy: "Uygulanan strateji",
         updateResources: "Listeleri ve Stratejileri Güncelle",
         updating: "Güncelleniyor...",
+        fixDiscordStreams: "Discord Yayınlarını Düzelt (OpenH264)",
+        fixingDiscordStreams: "OpenH264 düzeltiliyor...",
+        fetchV2Strategies: "v2 Stratejilerini İndir (nfqws2)",
+        fetchingV2Strategies: "v2 stratejileri indiriliyor...",
         language: "Dil",
         support: "Destek",
         desktopTitle: "Masaüstü Modu",
@@ -264,6 +282,10 @@ const translations = {
         appliedStrategy: "تم تطبيق الاستراتيجية",
         updateResources: "تحديث القوائم والاستراتيجيات",
         updating: "جاري التحديث...",
+        fixDiscordStreams: "إصلاح بث Discord (OpenH264)",
+        fixingDiscordStreams: "جاري إصلاح OpenH264...",
+        fetchV2Strategies: "تنزيل استراتيجيات v2 (nfqws2)",
+        fetchingV2Strategies: "جاري تنزيل استراتيجيات v2...",
         language: "اللغة",
         support: "الدعم",
         desktopTitle: "وضع سطح المكتب",
@@ -299,6 +321,10 @@ const translations = {
         appliedStrategy: "استراتژی اعمال شد",
         updateResources: "بروزرسانی لیست‌ها و استراتژی‌ها",
         updating: "در حال بروزرسانی...",
+        fixDiscordStreams: "رفع مشکل استریم Discord (OpenH264)",
+        fixingDiscordStreams: "در حال رفع مشکل OpenH264...",
+        fetchV2Strategies: "دریافت استراتژی‌های v2 (nfqws2)",
+        fetchingV2Strategies: "در حال دریافت استراتژی‌های v2...",
         language: "زبان",
         support: "پشتیبانی",
         desktopTitle: "حالت دسکتاپ",
@@ -334,6 +360,10 @@ const translations = {
         appliedStrategy: "استراتژی اعمال شد",
         updateResources: "بروزرسانی لیست‌ها و استراتژی‌ها",
         updating: "در حال بروزرسانی...",
+        fixDiscordStreams: "رفع مشکل استریم Discord (OpenH264)",
+        fixingDiscordStreams: "در حال رفع مشکل OpenH264...",
+        fetchV2Strategies: "دریافت استراتژی‌های v2 (nfqws2)",
+        fetchingV2Strategies: "در حال دریافت استراتژی‌های v2...",
         language: "زبان",
         support: "پشتیبانی",
         desktopTitle: "حالت دسکتاپ",
@@ -369,6 +399,10 @@ const translations = {
         appliedStrategy: "已应用策略",
         updateResources: "更新域名列表与策略",
         updating: "更新中...",
+        fixDiscordStreams: "修复 Discord 直播 (OpenH264)",
+        fixingDiscordStreams: "正在修复 OpenH264...",
+        fetchV2Strategies: "获取 v2 策略 (nfqws2)",
+        fetchingV2Strategies: "正在获取 v2 策略...",
         language: "语言",
         support: "支持",
         desktopTitle: "桌面模式",
@@ -404,6 +438,10 @@ const translations = {
         appliedStrategy: "已應用策略",
         updateResources: "更新網網域名稱列表與策略",
         updating: "更新中...",
+        fixDiscordStreams: "修復 Discord 直播 (OpenH264)",
+        fixingDiscordStreams: "正在修復 OpenH264...",
+        fetchV2Strategies: "獲取 v2 策略 (nfqws2)",
+        fetchingV2Strategies: "正在獲取 v2 策略...",
         language: "語言",
         support: "支援",
         desktopTitle: "桌面模式",
@@ -418,6 +456,8 @@ const Content = () => {
     const [lang, setLang] = SP_REACT.useState("english");
     const [loadingWarp, setLoadingWarp] = SP_REACT.useState(false);
     const [updatingResources, setUpdatingResources] = SP_REACT.useState(false);
+    const [fixingDiscord, setFixingDiscord] = SP_REACT.useState(false);
+    const [fetchingV2, setFetchingV2] = SP_REACT.useState(false);
     const [strategiesExpanded, setStrategiesExpanded] = SP_REACT.useState(false);
     const [loadError, setLoadError] = SP_REACT.useState(false);
     const [trayEnabled, setTrayEnabled] = SP_REACT.useState(true);
@@ -572,6 +612,68 @@ const Content = () => {
             setUpdatingResources(false);
         }
     };
+    const handleFixDiscordOpenh264 = async () => {
+        setFixingDiscord(true);
+        try {
+            const res = await fixDiscordOpenh264(false);
+            if (res.success) {
+                const summary = res.status === "already_ok"
+                    ? `OK (${res.already_ok ?? 0}/${res.profiles_found ?? 0})`
+                    : `${res.patched ?? 0}/${res.profiles_found ?? 0}`;
+                toaster.toast({
+                    title: t.pluginTitle,
+                    body: `${t.fixDiscordStreams}: ${t.success} (${summary})`,
+                });
+            }
+            else {
+                toaster.toast({
+                    title: t.error,
+                    body: res.error || t.error,
+                });
+            }
+        }
+        catch (e) {
+            console.error(e);
+            toaster.toast({
+                title: t.error,
+                body: String(e),
+            });
+        }
+        finally {
+            setFixingDiscord(false);
+        }
+    };
+    const handleFetchV2Strategies = async () => {
+        setFetchingV2(true);
+        try {
+            const res = await syncRemoteStrategies(null, null, "v2");
+            if (res.success) {
+                const downloaded = res.downloaded_count ?? res.count ?? 0;
+                const strats = await getStrategies();
+                setStrategies(strats || []);
+                toaster.toast({
+                    title: t.pluginTitle,
+                    body: `${t.fetchV2Strategies}: ${downloaded}`,
+                });
+            }
+            else {
+                toaster.toast({
+                    title: t.error,
+                    body: res.error || t.error,
+                });
+            }
+        }
+        catch (e) {
+            console.error(e);
+            toaster.toast({
+                title: t.error,
+                body: String(e),
+            });
+        }
+        finally {
+            setFetchingV2(false);
+        }
+    };
     const handleStartAutotune = async () => {
         try {
             const res = await startAutotune();
@@ -672,7 +774,7 @@ const Content = () => {
                                         pointerEvents: "none",
                                         backgroundColor: "rgba(26, 159, 255, 0.1)"
                                     } }))] }) }, idx));
-                }) })), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: handleStartAutotune, disabled: status.autotune_in_progress, children: status.autotune_in_progress ? t.autotuneRunning : t.runAutotune }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: handleUpdateResources, disabled: updatingResources, children: updatingResources ? t.updating : t.updateResources }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => handleServiceToggle("warp", !isWarpActive), children: SP_JSX.jsxs("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }, children: [SP_JSX.jsx("span", { style: { fontWeight: "normal", color: "inherit" }, children: t.warpTitle }), SP_JSX.jsx("div", { style: {
+                }) })), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: handleStartAutotune, disabled: status.autotune_in_progress, children: status.autotune_in_progress ? t.autotuneRunning : t.runAutotune }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: handleUpdateResources, disabled: updatingResources, children: updatingResources ? t.updating : t.updateResources }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: handleFetchV2Strategies, disabled: fetchingV2, children: fetchingV2 ? t.fetchingV2Strategies : t.fetchV2Strategies }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: handleFixDiscordOpenh264, disabled: fixingDiscord, children: fixingDiscord ? t.fixingDiscordStreams : t.fixDiscordStreams }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => handleServiceToggle("warp", !isWarpActive), children: SP_JSX.jsxs("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }, children: [SP_JSX.jsx("span", { style: { fontWeight: "normal", color: "inherit" }, children: t.warpTitle }), SP_JSX.jsx("div", { style: {
                                     width: "36px",
                                     height: "20px",
                                     borderRadius: "10px",

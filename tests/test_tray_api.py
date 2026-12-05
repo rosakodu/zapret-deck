@@ -5,7 +5,9 @@ Verifies server lifecycle, endpoint responses, and client methods.
 
 import os
 import sys
+import json
 import asyncio
+import http.client
 import tempfile
 import unittest
 
@@ -65,6 +67,37 @@ class MockPlugin:
 
     async def generate_warp(self):
         return {"success": True}
+
+    async def get_discord_openh264_status(self):
+        return {
+            "success": True,
+            "status": "needs_fix",
+            "profiles_found": 1,
+            "already_ok": 0,
+            "patched": 0,
+            "paths": [],
+            "error": None,
+        }
+
+    async def fix_discord_openh264(self, restart: bool = False):
+        return {
+            "success": True,
+            "status": "patched",
+            "profiles_found": 1,
+            "already_ok": 0,
+            "patched": 1,
+            "restarted": restart,
+        }
+
+    async def sync_remote_strategies(self, repo=None, branch=None, generation="v1"):
+        return {
+            "success": True,
+            "count": 2,
+            "downloaded_count": 2,
+            "repo": repo,
+            "branch": branch,
+            "generations": [generation],
+        }
 
 
 class TestZapretDeckApi(unittest.IsolatedAsyncioTestCase):
@@ -130,6 +163,56 @@ class TestZapretDeckApi(unittest.IsolatedAsyncioTestCase):
 
         res_warp = await asyncio.to_thread(self.client.generate_warp)
         self.assertTrue(res_warp)
+
+    def _raw_request(self, method: str, path: str, payload=None):
+        from tray.api_client import UnixHTTPConnection
+        conn = UnixHTTPConnection(self.client.socket_path, timeout=5.0)
+        headers = {}
+        body = None
+        if payload is not None:
+            body = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        try:
+            conn.request(method, path, body=body, headers=headers)
+            with conn.getresponse() as resp:
+                return resp.status, json.loads(resp.read())
+        finally:
+            conn.close()
+
+    async def test_discord_openh264_and_sync_endpoints(self):
+        status_res = await asyncio.to_thread(self.client.get_discord_openh264_status)
+        self.assertIsNotNone(status_res)
+        self.assertEqual(status_res["status"], "needs_fix")
+
+        fix_res = await asyncio.to_thread(self.client.fix_discord_openh264, True)
+        self.assertIsNotNone(fix_res)
+        self.assertTrue(fix_res["success"])
+        self.assertTrue(fix_res["restarted"])
+
+        sync_default = await asyncio.to_thread(self._raw_request, "POST", "/api/sync_strategies")
+        self.assertEqual(sync_default[0], 200)
+        self.assertEqual(sync_default[1]["generations"], ["v1"])
+
+        sync_v2 = await asyncio.to_thread(
+            self.client.sync_strategies,
+            "Flowseal/zapret-discord-youtube",
+            "2.0.0",
+            "v2",
+        )
+        self.assertIsNotNone(sync_v2)
+        self.assertTrue(sync_v2["success"])
+        self.assertEqual(sync_v2["generations"], ["v2"])
+        self.assertEqual(sync_v2["branch"], "2.0.0")
+
+        bad_gen = await asyncio.to_thread(
+            self._raw_request, "POST", "/api/sync_strategies", {"generation": "v3"}
+        )
+        self.assertEqual(bad_gen[0], 400)
+
+        bad_restart = await asyncio.to_thread(
+            self._raw_request, "POST", "/api/fix_discord_openh264", {"restart": "yes"}
+        )
+        self.assertEqual(bad_restart[0], 400)
 
     def test_autostart_generation(self):
         content = generate_autostart_content(BASE_DIR)

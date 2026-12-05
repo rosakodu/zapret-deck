@@ -105,3 +105,25 @@ class ZapretDeckApiClient:
         """Toggles desktop autostart."""
         res = self._request("POST", "/desktop/autostart", {"enable": enable})
         return bool(res and res.get("success"))
+
+    def get_discord_openh264_status(self) -> Optional[Dict[str, Any]]:
+        """Fetches Discord OpenH264 profile status."""
+        return self._request("GET", "/discord_openh264_status")
+
+    def fix_discord_openh264(self, restart: bool = False) -> Optional[Dict[str, Any]]:
+        """Triggers Discord OpenH264 installation/fix."""
+        return self._request("POST", "/fix_discord_openh264", {"restart": restart})
+
+    def sync_strategies(
+        self,
+        repo: Optional[str] = None,
+        branch: Optional[str] = None,
+        generation: str = "v1",
+    ) -> Optional[Dict[str, Any]]:
+        """Triggers remote strategy synchronization (v1 or v2)."""
+        payload: Dict[str, Any] = {"generation": generation}
+        if repo is not None:
+            payload["repo"] = repo
+        if branch is not None:
+            payload["branch"] = branch
+        return self._request("POST", "/sync_strategies", payload)

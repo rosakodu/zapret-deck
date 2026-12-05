@@ -25,9 +25,21 @@ from dataclasses import dataclass, field
 from typing import List, Dict, Any, Optional, Tuple, Union, Sequence, Iterable
 
 try:
-    from zapret_deck.bat_parser import normalize_path_token
+    from zapret_deck.bat_parser import (
+        detect_generation,
+        inject_v2_ttl,
+        normalize_path_token,
+        replace_delayed_expansion,
+        split_command_tokens,
+    )
 except ImportError:
-    from .bat_parser import normalize_path_token
+    from .bat_parser import (
+        detect_generation,
+        inject_v2_ttl,
+        normalize_path_token,
+        replace_delayed_expansion,
+        split_command_tokens,
+    )
 
 logger = logging.getLogger("zapret-deck.autotune")
 
@@ -1404,18 +1416,17 @@ async def test_connectivity_async(
 
 def inject_ttl(strategy_args: str, ttl: int) -> str:
     """
-    Внедряет или заменяет параметр --dpi-desync-ttl=<ttl> в аргументах стратегии.
-    Инжектирует параметр во все блоки desync (разделенные --new).
+    Внедряет или заменяет TTL в аргументах стратегии:
+    - для v1 (nfqws): --dpi-desync-ttl=<ttl> во все блоки desync (--new)
+    - для v2 (nfqws2): ip_autottl=1,<ttl>-20:ip6_autottl=1,<ttl>-20 в --lua-desync=...
     """
-    if ttl < 1:
-        ttl = 1
-    elif ttl > 255:
-        ttl = 255
+    clamped = max(1, min(255, int(ttl)))
+    normalized_raw = replace_delayed_expansion(strategy_args)
+    tokens = split_command_tokens(normalized_raw)
 
-    try:
-        tokens = shlex.split(strategy_args)
-    except Exception:
-        tokens = strategy_args.split()
+    if detect_generation(normalized_raw, tokens) == "v2":
+        updated_tokens = inject_v2_ttl(tokens, clamped)
+        return " ".join(normalize_path_token(tok) for tok in updated_tokens)
 
     new_tokens: List[str] = []
     has_desync_in_block = False
@@ -1424,24 +1435,23 @@ def inject_ttl(strategy_args: str, ttl: int) -> str:
     for tok in tokens:
         if tok == "--new":
             if has_desync_in_block and not has_ttl_in_block:
-                new_tokens.append(f"--dpi-desync-ttl={ttl}")
+                new_tokens.append(f"--dpi-desync-ttl={clamped}")
             new_tokens.append(tok)
             has_desync_in_block = False
             has_ttl_in_block = False
             continue
 
         if tok.startswith("--dpi-desync-ttl="):
-            new_tokens.append(f"--dpi-desync-ttl={ttl}")
+            new_tokens.append(f"--dpi-desync-ttl={clamped}")
             has_ttl_in_block = True
         elif tok.startswith("--dpi-desync="):
             new_tokens.append(tok)
             has_desync_in_block = True
         else:
-            norm = normalize_path_token(tok)
-            new_tokens.append(norm)
+            new_tokens.append(normalize_path_token(tok))
 
     if has_desync_in_block and not has_ttl_in_block:
-        new_tokens.append(f"--dpi-desync-ttl={ttl}")
+        new_tokens.append(f"--dpi-desync-ttl={clamped}")
 
     return " ".join(new_tokens)
 
@@ -1617,10 +1627,13 @@ class AutotuneManager:
         return kwargs
 
     @staticmethod
-    def _failed_rank_entry(strat_name: str, strat_args: str, error: str) -> Dict[str, Any]:
+    def _failed_rank_entry(
+        strat_name: str, strat_args: str, error: str, generation: str = "v1"
+    ) -> Dict[str, Any]:
         return {
             "name": strat_name,
             "args": strat_args,
+            "generation": generation,
             "success": False,
             "success_rate": 0.0,
             "avg_latency_ms": 9999.0,
@@ -1630,13 +1643,19 @@ class AutotuneManager:
         }
 
     @staticmethod
-    def _build_rank_entry(strat_name: str, strat_args: str, metrics: Dict[str, Any]) -> Dict[str, Any]:
+    def _build_rank_entry(
+        strat_name: str,
+        strat_args: str,
+        metrics: Dict[str, Any],
+        generation: str = "v1",
+    ) -> Dict[str, Any]:
         status = metrics.get("status")
         if status is None:
             status = CheckStatus.PASS.value if metrics["success"] else CheckStatus.FAIL.value
         entry: Dict[str, Any] = {
             "name": strat_name,
             "args": strat_args,
+            "generation": generation,
             "success": metrics["success"],
             "success_rate": metrics["success_rate"],
             "avg_latency_ms": metrics["avg_latency_ms"],
@@ -1696,7 +1715,8 @@ class AutotuneManager:
         for strat in strategies:
             strat_name = strat.get("name", "Unknown")
             strat_args = strat.get("args", "")
-            logger.info(f"Autotune testing strategy: {strat_name}")
+            strat_gen = strat.get("generation") or detect_generation(strat_args)
+            logger.info(f"Autotune testing strategy ({strat_gen}): {strat_name}")
 
             if self.zapret_manager:
                 try:
@@ -1704,11 +1724,11 @@ class AutotuneManager:
                     time.sleep(delay_after_start)
                 except Exception as e:
                     logger.error(f"Failed to start zapret with strategy {strat_name}: {e}")
-                    ranked.append(self._failed_rank_entry(strat_name, strat_args, str(e)))
+                    ranked.append(self._failed_rank_entry(strat_name, strat_args, str(e), generation=strat_gen))
                     continue
 
             metrics = test_connectivity(targets, **conn_kwargs)
-            ranked.append(self._build_rank_entry(strat_name, strat_args, metrics))
+            ranked.append(self._build_rank_entry(strat_name, strat_args, metrics, generation=strat_gen))
 
         return self._finalize_ranked(ranked)
 
@@ -1732,7 +1752,8 @@ class AutotuneManager:
         for strat in strategies:
             strat_name = strat.get("name", "Unknown")
             strat_args = strat.get("args", "")
-            logger.info(f"Async autotune testing strategy: {strat_name}")
+            strat_gen = strat.get("generation") or detect_generation(strat_args)
+            logger.info(f"Async autotune testing strategy ({strat_gen}): {strat_name}")
 
             if self.zapret_manager:
                 try:
@@ -1740,11 +1761,11 @@ class AutotuneManager:
                     await asyncio.sleep(delay_after_start)
                 except Exception as e:
                     logger.error(f"Failed to start zapret with strategy {strat_name}: {e}")
-                    ranked.append(self._failed_rank_entry(strat_name, strat_args, str(e)))
+                    ranked.append(self._failed_rank_entry(strat_name, strat_args, str(e), generation=strat_gen))
                     continue
 
             metrics = await test_connectivity_async(targets, **conn_kwargs)
-            ranked.append(self._build_rank_entry(strat_name, strat_args, metrics))
+            ranked.append(self._build_rank_entry(strat_name, strat_args, metrics, generation=strat_gen))
 
         return self._finalize_ranked(ranked)
 
@@ -1759,6 +1780,7 @@ class AutotuneManager:
         """Перебирает TTL от MIN_TTL до MAX_TTL и подбирает оптимальное значение."""
         ttl_range = range(MIN_TTL, MAX_TTL + 1) if ttl_range is None else ttl_range
         targets = targets or self.default_targets
+        conn_kwargs = self._connectivity_kwargs(None, None, None, None, None)
 
         results_by_ttl: Dict[int, Dict[str, Any]] = {}
         best_ttl = None
@@ -1778,7 +1800,7 @@ class AutotuneManager:
                     results_by_ttl[ttl] = {"success": False, "error": str(e)}
                     continue
 
-            metrics = test_connectivity(targets, timeout=self.timeout)
+            metrics = test_connectivity(targets, **conn_kwargs)
             results_by_ttl[ttl] = metrics
             s_rate = metrics["success_rate"]
             lat = metrics["avg_latency_ms"]
@@ -1798,6 +1820,7 @@ class AutotuneManager:
         """Асинхронный подбор TTL."""
         ttl_range = range(MIN_TTL, MAX_TTL + 1) if ttl_range is None else ttl_range
         targets = targets or self.default_targets
+        conn_kwargs = self._connectivity_kwargs(None, None, None, None, None)
 
         results_by_ttl: Dict[int, Dict[str, Any]] = {}
         best_ttl = None
@@ -1817,7 +1840,7 @@ class AutotuneManager:
                     results_by_ttl[ttl] = {"success": False, "error": str(e)}
                     continue
 
-            metrics = await test_connectivity_async(targets, timeout=self.timeout)
+            metrics = await test_connectivity_async(targets, **conn_kwargs)
             results_by_ttl[ttl] = metrics
             s_rate = metrics["success_rate"]
             lat = metrics["avg_latency_ms"]
