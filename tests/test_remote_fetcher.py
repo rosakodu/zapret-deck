@@ -133,6 +133,55 @@ class TestRemoteFetcher(unittest.TestCase):
         self.assertFalse(res["success"])
         self.assertEqual(res["count"], 0)
 
+    @patch("urllib.request.urlopen")
+    def test_get_repo_bat_files_skips_service_bat_and_supports_tags(self, mock_urlopen):
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = json.dumps([
+            {"name": "general.bat", "type": "file"},
+            {"name": "service.bat", "type": "file"},
+            {"name": "general (ALT).bat", "type": "file"},
+        ]).encode("utf-8")
+        mock_resp.__enter__.return_value = mock_resp
+        mock_urlopen.return_value = mock_resp
+
+        files = get_repo_bat_files("Flowseal/zapret-discord-youtube", branch="2.0.0")
+        self.assertEqual(files, ["general.bat", "general (ALT).bat"])
+        called_req = mock_urlopen.call_args[0][0]
+        self.assertIn("ref=2.0.0", called_req.full_url)
+
+    @patch("zapret_deck.remote_fetcher.download_text")
+    def test_fetch_v2_bat_strategy_and_preserve_generation_in_json(self, mock_download):
+        mock_download.return_value = (
+            '@echo off\n'
+            'start "zapret: general" /min "%BIN%winws2.exe" --wf-tcp-out=80,443 --wf-udp-out=443 ^\n'
+            '--lua-init=@"%LUA%blobs.lua" ^\n'
+            '--name="Domain TLS" --filter-tcp=80,443 --lua-desync=multisplit:pos=1\n'
+        )
+        strat = fetch_bat_strategy("Flowseal/zapret-discord-youtube", "2.0.0", "general.bat")
+        self.assertIsNotNone(strat)
+        self.assertEqual(strat["generation"], "v2")
+        self.assertIn('--lua-init="@%LUA%blobs.lua"', strat["args"])
+        self.assertNotIn("--wf-tcp-out", strat["args"])
+
+        save_strategies_to_json([strat], self.custom_file, merge=False)
+        with open(self.custom_file, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertEqual(saved[0]["generation"], "v2")
+
+    @patch("zapret_deck.remote_fetcher.fetch_bat_strategy")
+    def test_sync_v2_filters_generation(self, mock_fetch_one):
+        mock_fetch_one.side_effect = [
+            {"name": "legacy_v1", "args": "--filter-tcp=80 --dpi-desync=fake", "generation": "v1"},
+            {"name": "modern_v2", "args": "--lua-init=@%LUA%blobs.lua --lua-desync=fake", "generation": "v2"},
+        ]
+        fetcher = RemoteFetcher(custom_file=self.custom_file)
+        res = fetcher.sync_v2(files=["legacy.bat", "modern.bat"])
+        self.assertTrue(res["success"])
+        self.assertEqual(res["downloaded_count"], 1)
+        self.assertEqual(res["ref"], "2.0.0")
+        self.assertEqual(res["generations"], ["v2"])
+        self.assertEqual(res["strategies"][0]["name"], "modern_v2")
+
 
 if __name__ == "__main__":
     unittest.main()

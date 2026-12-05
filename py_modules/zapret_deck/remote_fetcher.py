@@ -1,6 +1,7 @@
 """
 remote_fetcher.py - Download and parse Windows .bat strategies from GitHub upstream.
-Converts remote .bat files to Linux nfqws format and saves them to custom_strategies.json.
+Converts remote .bat files (both v1 nfqws and v2 nfqws2) to Linux arguments
+and saves them to custom_strategies.json.
 """
 
 import os
@@ -22,6 +23,8 @@ logger = logging.getLogger("zapret-deck.fetcher")
 
 DEFAULT_UPSTREAM_REPO = "Flowseal/zapret-discord-youtube"
 DEFAULT_BRANCH = "main"
+DEFAULT_V1_TAG = "1.10.4"
+DEFAULT_V2_TAG = "2.0.0"
 
 # Common default strategy files from Flowseal repo
 DEFAULT_BAT_FILES = [
@@ -71,8 +74,9 @@ def download_text(url: str, timeout: int = 10) -> Optional[str]:
 
 
 def get_repo_bat_files(repo: str = DEFAULT_UPSTREAM_REPO, branch: str = DEFAULT_BRANCH, timeout: int = 10) -> List[str]:
-    """Получает список .bat файлов из репозитория через GitHub API или fallback."""
-    api_url = f"https://api.github.com/repos/{repo}/contents?ref={branch}"
+    """Получает список .bat файлов из репозитория (ветка или тег) через GitHub API или fallback."""
+    quoted_ref = urllib.parse.quote(branch, safe="")
+    api_url = f"https://api.github.com/repos/{repo}/contents?ref={quoted_ref}"
     req = urllib.request.Request(api_url, headers={
         "User-Agent": "zapret-deck/1.0",
         "Accept": "application/vnd.github.v3+json",
@@ -85,35 +89,49 @@ def get_repo_bat_files(repo: str = DEFAULT_UPSTREAM_REPO, branch: str = DEFAULT_
                 files = [
                     item["name"]
                     for item in data
-                    if isinstance(item, dict) and item.get("name", "").lower().endswith(".bat")
+                    if isinstance(item, dict)
+                    and item.get("name", "").lower().endswith(".bat")
+                    and item.get("name", "").lower() != "service.bat"
                 ]
                 if files:
                     return files
     except Exception as e:
-        logger.debug(f"GitHub API listing failed for {repo}: {e}, using default fallback list")
+        logger.debug(f"GitHub API listing failed for {repo}@{branch}: {e}, using default fallback list")
 
     return list(DEFAULT_BAT_FILES)
 
 
-def fetch_bat_strategy(repo: str, branch: str, filename: str, timeout: int = 10) -> Optional[Dict[str, str]]:
-    """Скачивает и парсит один .bat файл стратегии."""
+def fetch_bat_strategy(
+    repo: str,
+    branch: str,
+    filename: str,
+    timeout: int = 10,
+    gamefilter_tcp: bool = False,
+    gamefilter_udp: bool = False,
+) -> Optional[Dict[str, str]]:
+    """Скачивает и парсит один .bat файл стратегии (v1 или v2)."""
+    quoted_ref = urllib.parse.quote(branch, safe="")
     quoted = urllib.parse.quote(filename)
-    raw_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{quoted}"
+    raw_url = f"https://raw.githubusercontent.com/{repo}/{quoted_ref}/{quoted}"
     content = download_text(raw_url, timeout=timeout)
     if not content:
         return None
 
     clean_name = filename
-    if clean_name.lower().endswith(".bat"):
-        clean_name = clean_name[:-4]
-    elif clean_name.lower().endswith(".cmd"):
+    if clean_name.lower().endswith((".bat", ".cmd")):
         clean_name = clean_name[:-4]
 
-    parsed = parse_bat_content(content, name=clean_name)
+    parsed = parse_bat_content(
+        content,
+        name=clean_name,
+        gamefilter_tcp=gamefilter_tcp,
+        gamefilter_udp=gamefilter_udp,
+    )
     if parsed and parsed.clean_args:
         return {
             "name": clean_name,
             "args": parsed.clean_args,
+            "generation": parsed.generation,
         }
     return None
 
@@ -123,14 +141,29 @@ def fetch_remote_strategies(
     branch: str = DEFAULT_BRANCH,
     files: Optional[List[str]] = None,
     timeout: int = 10,
+    generation: Optional[str] = None,
+    gamefilter_tcp: bool = False,
+    gamefilter_udp: bool = False,
 ) -> List[Dict[str, str]]:
-    """Скачивает и конвертирует список .bat стратегий из репозитория."""
+    """Скачивает и конвертирует список .bat стратегий из репозитория (ветка или тег)."""
     bat_list = files or get_repo_bat_files(repo, branch, timeout=timeout)
     strategies: List[Dict[str, str]] = []
 
     for fname in bat_list:
-        strat = fetch_bat_strategy(repo, branch, fname, timeout=timeout)
+        if gamefilter_tcp or gamefilter_udp:
+            strat = fetch_bat_strategy(
+                repo,
+                branch,
+                fname,
+                timeout=timeout,
+                gamefilter_tcp=gamefilter_tcp,
+                gamefilter_udp=gamefilter_udp,
+            )
+        else:
+            strat = fetch_bat_strategy(repo, branch, fname, timeout=timeout)
         if strat:
+            if generation and strat.get("generation", "v1") != generation:
+                continue
             strategies.append(strat)
 
     return strategies
@@ -142,7 +175,7 @@ def save_strategies_to_json(
     merge: bool = True,
 ) -> int:
     """Сохраняет стратегии в файл custom_strategies.json (с поддержкой слияния)."""
-    existing_list: List[Dict[str, str]] = []
+    existing_list: List[Dict[str, Any]] = []
     if merge and os.path.isfile(target_path):
         try:
             with open(target_path, "r", encoding="utf-8") as f:
@@ -152,12 +185,16 @@ def save_strategies_to_json(
         except Exception as e:
             logger.warning(f"Could not load existing strategies: {e}")
 
-    # Индексируем по имени
-    strat_map: Dict[str, str] = {s["name"]: s["args"] for s in existing_list if "name" in s and "args" in s}
-    for s in strategies:
-        strat_map[s["name"]] = s["args"]
+    strat_map: Dict[str, Dict[str, Any]] = {}
+    for item in existing_list + list(strategies):
+        if not isinstance(item, dict) or "name" not in item or "args" not in item:
+            continue
+        entry: Dict[str, Any] = {"name": item["name"], "args": item["args"]}
+        if "generation" in item and item["generation"]:
+            entry["generation"] = item["generation"]
+        strat_map[item["name"]] = entry
 
-    merged = [{"name": k, "args": v} for k, v in strat_map.items()]
+    merged = list(strat_map.values())
 
     os.makedirs(os.path.dirname(os.path.abspath(target_path)), exist_ok=True)
     temp_fd, temp_file = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(target_path)), suffix=".json")
@@ -174,7 +211,7 @@ def save_strategies_to_json(
 
 
 class RemoteFetcher:
-    """Менеджер синхронизации внешних стратегий zapret."""
+    """Менеджер синхронизации внешних стратегий zapret (v1 и v2)."""
 
     def __init__(
         self,
@@ -190,15 +227,29 @@ class RemoteFetcher:
         self,
         repo: Optional[str] = None,
         branch: Optional[str] = None,
+        tag: Optional[str] = None,
         files: Optional[List[str]] = None,
         merge: bool = True,
+        generation: Optional[str] = None,
+        gamefilter_tcp: bool = False,
+        gamefilter_udp: bool = False,
     ) -> Dict[str, Any]:
-        """Загружает свежие стратегии и сохраняет их в custom_strategies.json."""
+        """Загружает свежие стратегии (v1 или v2 по ветке/тегу) и сохраняет в custom_strategies.json."""
         target_repo = repo or self.repo
-        target_branch = branch or self.branch
+        target_ref = tag or branch or self.branch
 
         try:
-            downloaded = fetch_remote_strategies(target_repo, target_branch, files=files)
+            if generation or gamefilter_tcp or gamefilter_udp:
+                downloaded = fetch_remote_strategies(
+                    target_repo,
+                    target_ref,
+                    files=files,
+                    generation=generation,
+                    gamefilter_tcp=gamefilter_tcp,
+                    gamefilter_udp=gamefilter_udp,
+                )
+            else:
+                downloaded = fetch_remote_strategies(target_repo, target_ref, files=files)
             if not downloaded:
                 return {
                     "success": False,
@@ -208,10 +259,13 @@ class RemoteFetcher:
                 }
 
             total_saved = save_strategies_to_json(downloaded, self.custom_file, merge=merge)
+            generations = sorted({s.get("generation", "v1") for s in downloaded})
             return {
                 "success": True,
                 "count": total_saved,
                 "downloaded_count": len(downloaded),
+                "ref": target_ref,
+                "generations": generations,
                 "strategies": downloaded,
             }
         except Exception as e:
@@ -222,3 +276,23 @@ class RemoteFetcher:
                 "strategies": [],
                 "error": str(e),
             }
+
+    def sync_v2(
+        self,
+        repo: Optional[str] = None,
+        tag: str = DEFAULT_V2_TAG,
+        files: Optional[List[str]] = None,
+        merge: bool = True,
+        gamefilter_tcp: bool = False,
+        gamefilter_udp: bool = False,
+    ) -> Dict[str, Any]:
+        """Синхронизирует v2 (nfqws2) стратегии из указанного тега (по умолчанию 2.0.0)."""
+        return self.sync(
+            repo=repo,
+            tag=tag,
+            files=files,
+            merge=merge,
+            generation="v2",
+            gamefilter_tcp=gamefilter_tcp,
+            gamefilter_udp=gamefilter_udp,
+        )

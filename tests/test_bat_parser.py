@@ -23,6 +23,7 @@ from zapret_deck.bat_parser import (
     extract_ports,
     clean_tokens,
     normalize_path_token,
+    inject_v2_ttl,
     DEFAULT_TCP_PORTS,
     DEFAULT_UDP_PORTS,
 )
@@ -33,7 +34,7 @@ from zapret_deck.fakes_manager import (
     GAME_FILTER_UDP_PORTS,
     GAME_FILTER_TCP_PORTS,
 )
-from zapret_deck.zapret_manager import ZapretManager
+from zapret_deck.zapret_manager import ZapretManager, FWMARK, ACTIVE_GAME_FAKE_NAME
 
 
 class TestBatParser(unittest.TestCase):
@@ -138,6 +139,127 @@ start "%BIN%winws.exe" --wf-tcp=80,443 --filter-tcp=80,443 --dpi-desync=fake
         finally:
             os.remove(temp_path)
 
+    def test_delayed_expansion_unescaping(self):
+        bat = (
+            '@echo off\n'
+            'start "zapret" /min "%BIN%winws2.exe" --wf-tcp-out=80,443 --wf-udp-out=443 ^\n'
+            '--filter-tcp=80 --lua-desync=fake:pattern=^!foo --hostlist-exclude=^!list.txt\n'
+        )
+        res = parse_bat_content(bat, name="delayed_test")
+        self.assertEqual(res.generation, "v2")
+        self.assertIn("--lua-desync=fake:pattern=!foo", res.clean_args_list)
+        self.assertIn("--hostlist-exclude=!list.txt", res.clean_args_list)
+        self.assertNotIn("=^!", res.clean_args)
+
+    def test_empty_gamefilter_drops_entire_new_group(self):
+        bat = """@echo off
+start "zapret" /min "%BIN%winws2.exe" --wf-tcp-out=80,443,%GameFilterTCP% --wf-udp-out=443,%GameFilterUDP% %YoutubeWSOptions% ^
+--lua-init=@"%LUA%blobs.lua" ^
+--new ^
+%YoutubeWSProfile% ^
+--name="Domain TLS" ^
+--filter-tcp=80,443 ^
+--lua-desync=multisplit:pos=1 ^
+--new ^
+--name="GameFilter TCP" ^
+--filter-tcp=%GameFilterTCP% ^
+--ipset="%LISTS%ipset-all.txt" ^
+--out-range=-n3 ^
+--lua-desync=multisplit:pos=1:payload=all ^
+--new ^
+--name="GameFilter UDP" ^
+--filter-udp=%GameFilterUDP% ^
+--ipset="%LISTS%ipset-all.txt" ^
+--lua-desync=fake:blob=ACTIVE_GAME:payload=all
+"""
+        # Disabled GameFilter (default): both GameFilter --new groups must be dropped completely
+        res_off = parse_bat_content(bat, name="gf_off")
+        self.assertEqual(res_off.tcp_ports, "80,443")
+        self.assertEqual(res_off.udp_ports, "443")
+        self.assertNotIn("GameFilter TCP", res_off.clean_args)
+        self.assertNotIn("GameFilter UDP", res_off.clean_args)
+        self.assertNotIn("ACTIVE_GAME", res_off.clean_args)
+        self.assertNotIn("%YoutubeWSOptions%", res_off.clean_args)
+        self.assertNotIn("%YoutubeWSProfile%", res_off.clean_args)
+        self.assertNotEqual(res_off.clean_args_list[-1], "--new")
+
+        # Only TCP GameFilter enabled: TCP group kept with 1024-65535, UDP group dropped
+        res_tcp = parse_bat_content(bat, name="gf_tcp", gamefilter_tcp=True, gamefilter_udp=False)
+        self.assertEqual(res_tcp.tcp_ports, "80,443,1024-65535")
+        self.assertEqual(res_tcp.udp_ports, "443")
+        self.assertIn("--name=GameFilter TCP", res_tcp.clean_args_list)
+        self.assertIn("--filter-tcp=1024-65535", res_tcp.clean_args_list)
+        self.assertNotIn("--name=GameFilter UDP", res_tcp.clean_args_list)
+
+        # V1 strategy with pre-collapsed empty --filter-tcp= / --filter-udp= also drops empty groups
+        v1_empty = (
+            "--wf-tcp=80,443 --wf-udp=443 "
+            "--filter-tcp=80,443 --dpi-desync=split2 --new "
+            "--filter-tcp= --ipset=\"%LISTS%ipset-all.txt\" --dpi-desync=fake,fakedsplit --new "
+            "--filter-udp= --ipset=\"%LISTS%ipset-all.txt\" --dpi-desync=fake"
+        )
+        res_v1 = parse_strategy_string(v1_empty)
+        self.assertEqual(res_v1.generation, "v1")
+        self.assertEqual(res_v1.clean_args_list, ["--filter-tcp=80,443", "--dpi-desync=split2"])
+
+    def test_v2_parsing_and_quoted_name_token(self):
+        bat = """@echo off
+start "zapret: general" /min "%BIN%winws2.exe" --wf-tcp-out=80,443,2053 --wf-udp-out=443,19294-19344 --wf-tcp-empty=1 ^
+--lua-init=@"%LUA%blobs.lua" ^
+--lua-init="zero256=string.rep(string.char(0),256)" ^
+--new ^
+--name="Discord media" ^
+--filter-tcp=2053 ^
+--out-range=-n4 ^
+--payload=tls_client_hello ^
+--lua-desync=multisplit:pos=1:seqovl=681:seqovl_pattern=tls_google
+"""
+        res = parse_bat_content(bat, name="v2_test")
+        self.assertEqual(res.generation, "v2")
+        self.assertEqual(res.to_dict()["generation"], "v2")
+        self.assertEqual(res.tcp_ports, "80,443,2053")
+        self.assertEqual(res.udp_ports, "443,19294-19344")
+        self.assertNotIn("--wf-tcp-out", res.clean_args)
+        self.assertNotIn("--wf-udp-out", res.clean_args)
+        self.assertNotIn("--wf-tcp-empty", res.clean_args)
+        self.assertIn("--lua-init=@%LUA%blobs.lua", res.clean_args_list)
+        self.assertIn("--lua-init=zero256=string.rep(string.char(0),256)", res.clean_args_list)
+        self.assertIn("--out-range=-n4", res.clean_args_list)
+        self.assertIn("--name=Discord media", res.clean_args_list)
+        self.assertNotIn("media", res.clean_args_list)
+
+        # Round-trip through parse_strategy_string preserves generation and quoted token
+        reparsed = parse_strategy_string(res.clean_args)
+        self.assertEqual(reparsed.generation, "v2")
+        self.assertIn("--name=Discord media", reparsed.clean_args_list)
+
+    def test_inject_v2_ttl(self):
+        args = [
+            "--lua-init=@%LUA%blobs.lua",
+            "--template=i",
+            "--new",
+            "--lua-desync=fake:blob=quic_google",
+            "--filter-udp=443",
+            "--new",
+            "--lua-desync=udplen:autottl2=9:ip_autottl=2,10-20:ip6_ttl=4:blob=x",
+            "--dpi-desync-ttl=9",
+            "--out-range=-n4",
+        ]
+        updated = inject_v2_ttl(args, 5)
+        self.assertIn(
+            "--lua-desync=fake:blob=quic_google:ip_autottl=1,5-20:ip6_autottl=1,5-20",
+            updated,
+        )
+        self.assertIn(
+            "--lua-desync=udplen:autottl2=9:blob=x:ip_autottl=1,5-20:ip6_autottl=1,5-20",
+            updated,
+        )
+        self.assertFalse(any(t.startswith("--dpi-desync-") for t in updated))
+        self.assertIn("--template=i", updated)
+        self.assertIn("--out-range=-n4", updated)
+        clamped = inject_v2_ttl(["--lua-desync=fake:blob=x"], 0)
+        self.assertEqual(clamped, ["--lua-desync=fake:blob=x:ip_autottl=1,1-20:ip6_autottl=1,1-20"])
+
 
 class TestFakesManager(unittest.TestCase):
     def setUp(self):
@@ -211,9 +333,15 @@ class TestZapretManagerIntegration(unittest.TestCase):
         os.makedirs(self.bin_dir, exist_ok=True)
         os.makedirs(self.lists_dir, exist_ok=True)
 
-        # Fake nfqws binary and sample fakes
+        # Fake nfqws / nfqws2 binaries, lua script, and sample fakes
         with open(os.path.join(self.bin_dir, "nfqws"), "w") as f:
             f.write("#!/bin/sh\nexit 0\n")
+        with open(os.path.join(self.bin_dir, "nfqws2"), "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        self.lua_dir = os.path.join(self.plugin_dir, "lua")
+        os.makedirs(self.lua_dir, exist_ok=True)
+        with open(os.path.join(self.lua_dir, "blobs.lua"), "w") as f:
+            f.write("-- test lua\n")
         with open(os.path.join(self.bin_dir, DEFAULT_DISCORD_FAKE_SOURCE), "wb") as f:
             f.write(b"SAMPLE_FAKE")
 
@@ -272,6 +400,60 @@ class TestZapretManagerIntegration(unittest.TestCase):
         parsed = self.manager.parse_strategy("--wf-tcp=80,443 --filter-tcp=80,443 --dpi-desync=split2")
         self.assertEqual(parsed.tcp_ports, "80,443")
         self.assertIn("--dpi-desync=split2", parsed.clean_args)
+
+    @patch("subprocess.Popen")
+    @patch.object(ZapretManager, "_owns_queue", return_value=True)
+    @patch.object(ZapretManager, "is_nfqueue_busy", return_value=False)
+    @patch.object(ZapretManager, "setup_nftables")
+    @patch.object(ZapretManager, "clear_nftables")
+    @patch.object(ZapretManager, "_run_cmd", return_value=(0, "", ""))
+    def test_start_v2_uses_nfqws2_rewrites_lua_and_syncs_assets(
+        self, mock_run_cmd, mock_clear_nft, mock_setup_nft, mock_busy, mock_owns_queue, mock_popen
+    ):
+        mock_popen.return_value.poll.return_value = None
+        v2_strategy = (
+            '--wf-tcp-out=80,443 --wf-udp-out=443 '
+            '--lua-init=@lua/blobs.lua '
+            '--lua-init=@"%LUA%zapret-lib.lua" '
+            '--name="Discord media" --filter-tcp=443 '
+            '--lua-desync=fake:blob=ACTIVE_GAME'
+        )
+        self.manager.start(v2_strategy)
+
+        mock_setup_nft.assert_called_once_with("80,443", "443", generation="v2")
+        called_args = mock_popen.call_args[0][0]
+        called_kwargs = mock_popen.call_args[1]
+
+        expected_bin = os.path.join(self.plugin_dir, "bin", "nfqws2")
+        expected_lua_dir = os.path.join(self.plugin_dir, "shared", "lua")
+        self.assertEqual(called_args[0], expected_bin)
+        self.assertIn("--qnum=220", called_args)
+        self.assertIn("--user=nobody", called_args)
+        self.assertIn(f"--fwmark={FWMARK}", called_args)
+        self.assertIn(f"--lua-init=@{expected_lua_dir}/blobs.lua", called_args)
+        self.assertIn(f"--lua-init=@{expected_lua_dir}/zapret-lib.lua", called_args)
+        self.assertIn("--name=Discord media", called_args)
+        self.assertEqual(called_kwargs.get("cwd"), os.path.join(self.plugin_dir, "shared"))
+        self.assertEqual(called_kwargs.get("env", {}).get("EXEDIR"), os.path.join(self.plugin_dir, "shared"))
+
+        # Verify lua script, ACTIVE_DISCORD_UDP.bin and ACTIVE_GAME_UDP.bin copied to shared dir
+        self.assertTrue(os.path.isfile(os.path.join(expected_lua_dir, "blobs.lua")))
+        self.assertTrue(os.path.isfile(os.path.join(self.plugin_dir, "shared", "bin", ACTIVE_DISCORD_FAKE_NAME)))
+        self.assertTrue(os.path.isfile(os.path.join(self.plugin_dir, "shared", "bin", ACTIVE_GAME_FAKE_NAME)))
+
+    @patch.object(ZapretManager, "clear_nftables")
+    @patch.object(ZapretManager, "_run_cmd", return_value=(0, "", ""))
+    def test_setup_nftables_includes_fwmark_loop_guard(self, mock_run_cmd, mock_clear):
+        self.manager.setup_nftables(tcp_ports="80,443", udp_ports="443", enable_game_filter=True, generation="v2")
+        add_rule_cmds = [
+            c[0][0] for c in mock_run_cmd.call_args_list
+            if c[0][0][:3] == ["nft", "add", "rule"]
+        ]
+        self.assertEqual(len(add_rule_cmds), 3)
+        for cmd in add_rule_cmds:
+            joined = " ".join(cmd)
+            self.assertIn("meta skuid != nobody", joined)
+            self.assertIn(f"meta mark != {FWMARK}", joined)
 
 
 if __name__ == "__main__":
