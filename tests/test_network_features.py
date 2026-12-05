@@ -39,6 +39,13 @@ from zapret_deck.diagnostics import (
     run_system_diagnostics,
 )
 from zapret_deck.zapret_manager import ZapretManager, QUEUE_NUM, TABLE_NAME, CHAIN_NAME
+from zapret_deck.fakes_manager import (
+    FakesManager,
+    ACTIVE_DISCORD_FAKE_NAME,
+    ACTIVE_GAME_FAKE_NAME,
+    DEFAULT_DISCORD_FAKE_SOURCE,
+    DEFAULT_GAME_FAKE_SOURCE,
+)
 
 
 class TestGameFilter(unittest.TestCase):
@@ -308,6 +315,63 @@ class TestZapretManagerNetworkFeatures(unittest.TestCase):
         calls = [c[0][0] for c in mock_run_cmd.call_args_list]
         bypass_calls = [cmd for cmd in calls if "zapret-deck-gamefilter-bypass" in " ".join(cmd)]
         self.assertEqual(len(bypass_calls), 0)
+
+
+class TestFakesManagerGameUDP(unittest.TestCase):
+    """Тестирование поддержки второго целевого фейка ACTIVE_GAME_UDP.bin."""
+
+    def setUp(self):
+        import tempfile
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.bin_dir = os.path.join(self.temp_dir.name, "bin")
+        self.shared_dir = os.path.join(self.temp_dir.name, "shared")
+        os.makedirs(self.bin_dir, exist_ok=True)
+        os.makedirs(os.path.join(self.shared_dir, "bin"), exist_ok=True)
+        with open(os.path.join(self.bin_dir, DEFAULT_DISCORD_FAKE_SOURCE), "wb") as f:
+            f.write(b"DISCORD_QUIC_FAKE")
+        with open(os.path.join(self.bin_dir, DEFAULT_GAME_FAKE_SOURCE), "wb") as f:
+            f.write(b"GOOGLE_QUIC_FAKE")
+        with open(os.path.join(self.bin_dir, "quic_initial_4pda_to.bin"), "wb") as f:
+            f.write(b"FOURPDA_QUIC_FAKE")
+        self.mgr = FakesManager(bin_dir=self.bin_dir, shared_dir=self.shared_dir)
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_ensure_game_fake_prefers_google_then_4pda(self):
+        game_path = self.mgr.ensure_active_fake(target="game")
+        self.assertEqual(os.path.basename(game_path), ACTIVE_GAME_FAKE_NAME)
+        with open(game_path, "rb") as f:
+            self.assertEqual(f.read(), b"GOOGLE_QUIC_FAKE")
+        self.assertTrue(os.path.isfile(os.path.join(self.shared_dir, "bin", ACTIVE_GAME_FAKE_NAME)))
+
+        # Remove active & google fake -> should fall back to quic_initial_4pda_to.bin
+        os.remove(game_path)
+        os.remove(os.path.join(self.bin_dir, DEFAULT_GAME_FAKE_SOURCE))
+        game_path2 = self.mgr.ensure_active_fake(target="game")
+        with open(game_path2, "rb") as f:
+            self.assertEqual(f.read(), b"FOURPDA_QUIC_FAKE")
+
+    def test_set_and_list_game_fake_independent_of_discord(self):
+        self.mgr.ensure_all_active_fakes()
+        self.assertTrue(self.mgr.set_active_fake("quic_initial_4pda_to.bin", target="game"))
+
+        active_discord = self.mgr.get_active_fake(target="discord")
+        active_game = self.mgr.get_active_fake(target="game")
+        self.assertEqual(active_discord["name"], ACTIVE_DISCORD_FAKE_NAME)
+        self.assertEqual(active_discord["matched_source"], DEFAULT_DISCORD_FAKE_SOURCE)
+        self.assertEqual(active_game["name"], ACTIVE_GAME_FAKE_NAME)
+        self.assertEqual(active_game["matched_source"], "quic_initial_4pda_to.bin")
+
+        # Active target files must not appear in available source payloads list
+        game_fakes = self.mgr.list_available_fakes(target="game")
+        names = [item["name"] for item in game_fakes]
+        self.assertNotIn(ACTIVE_DISCORD_FAKE_NAME, names)
+        self.assertNotIn(ACTIVE_GAME_FAKE_NAME, names)
+        fourpda = next(item for item in game_fakes if item["name"] == "quic_initial_4pda_to.bin")
+        self.assertTrue(fourpda["is_active"])
+        self.assertTrue(fourpda["is_active_game"])
+        self.assertFalse(fourpda["is_active_discord"])
 
 
 if __name__ == "__main__":

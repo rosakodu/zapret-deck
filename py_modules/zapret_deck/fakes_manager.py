@@ -12,7 +12,18 @@ from typing import List, Dict, Any, Optional
 logger = logging.getLogger("zapret-deck.fakes")
 
 ACTIVE_DISCORD_FAKE_NAME = "ACTIVE_DISCORD_UDP.bin"
+ACTIVE_GAME_FAKE_NAME = "ACTIVE_GAME_UDP.bin"
 DEFAULT_DISCORD_FAKE_SOURCE = "quic_initial_dbankcloud_ru.bin"
+DEFAULT_GAME_FAKE_SOURCE = "quic_initial_www_google_com.bin"
+DEFAULT_GAME_FAKE_FALLBACKS = (
+    "quic_initial_www_google_com.bin",
+    "quic_initial_4pda_to.bin",
+)
+ACTIVE_FAKE_NAMES = (ACTIVE_DISCORD_FAKE_NAME, ACTIVE_GAME_FAKE_NAME)
+FAKE_TARGETS = {
+    "discord": ACTIVE_DISCORD_FAKE_NAME,
+    "game": ACTIVE_GAME_FAKE_NAME,
+}
 SHARED_BASE_DIR = "/var/lib/zapret-deck"
 
 # Standard ports used for Discord voice / game filter UDP traffic
@@ -44,6 +55,21 @@ class FakesManager:
         self.shared_dir = shared_dir
         self.shared_bin_dir = os.path.join(shared_dir, "bin")
 
+    @staticmethod
+    def _normalize_target(target: str = "discord") -> str:
+        """Нормализует имя цели активного фейка ('discord' или 'game')."""
+        norm = (target or "discord").strip().lower()
+        if norm in ("discord", "discord_udp", ACTIVE_DISCORD_FAKE_NAME.lower()):
+            return "discord"
+        if norm in ("game", "game_udp", ACTIVE_GAME_FAKE_NAME.lower()):
+            return "game"
+        raise ValueError(f"Unknown fake target: {target!r}. Expected 'discord' or 'game'.")
+
+    @classmethod
+    def _resolve_target_filename(cls, target: str = "discord") -> str:
+        """Возвращает имя активного .bin файла для указанной цели."""
+        return FAKE_TARGETS[cls._normalize_target(target)]
+
     def _sync_file_to_shared(self, src_path: str, filename: str):
         """Копирует файл в shared_bin_dir, если каталог доступен для записи."""
         try:
@@ -54,20 +80,24 @@ class FakesManager:
         except Exception as e:
             logger.warning(f"Could not sync {filename} to shared dir: {e}")
 
-    def list_available_fakes(self) -> List[Dict[str, Any]]:
+    def list_available_fakes(self, target: str = "discord") -> List[Dict[str, Any]]:
         """
         Возвращает список всех доступных .bin файлов в bin_dir с хэшами
-        и флагом активности для Discord UDP.
+        и флагом активности для выбранной цели ('discord' или 'game').
         """
+        norm_target = self._normalize_target(target)
         if not os.path.exists(self.bin_dir):
             return []
 
-        active_path = os.path.join(self.bin_dir, ACTIVE_DISCORD_FAKE_NAME)
-        active_hash = compute_file_sha256(active_path) if os.path.isfile(active_path) else ""
+        discord_path = os.path.join(self.bin_dir, ACTIVE_DISCORD_FAKE_NAME)
+        game_path = os.path.join(self.bin_dir, ACTIVE_GAME_FAKE_NAME)
+        discord_hash = compute_file_sha256(discord_path) if os.path.isfile(discord_path) else ""
+        game_hash = compute_file_sha256(game_path) if os.path.isfile(game_path) else ""
+        active_hash = game_hash if norm_target == "game" else discord_hash
 
         fakes: List[Dict[str, Any]] = []
         for filename in sorted(os.listdir(self.bin_dir)):
-            if filename.endswith(".bin") and filename != ACTIVE_DISCORD_FAKE_NAME:
+            if filename.endswith(".bin") and filename not in ACTIVE_FAKE_NAMES:
                 file_path = os.path.join(self.bin_dir, filename)
                 if os.path.isfile(file_path):
                     f_hash = compute_file_sha256(file_path)
@@ -77,77 +107,122 @@ class FakesManager:
                         "size": os.path.getsize(file_path),
                         "sha256": f_hash,
                         "is_active": (bool(active_hash) and f_hash == active_hash),
+                        "is_active_discord": (bool(discord_hash) and f_hash == discord_hash),
+                        "is_active_game": (bool(game_hash) and f_hash == game_hash),
                     })
 
         return fakes
 
-    def get_active_fake(self) -> Optional[Dict[str, Any]]:
-        """Возвращает информацию о текущем активном фейке Discord UDP."""
-        active_path = os.path.join(self.bin_dir, ACTIVE_DISCORD_FAKE_NAME)
+    def get_active_fake(self, target: str = "discord") -> Optional[Dict[str, Any]]:
+        """Возвращает информацию о текущем активном фейке для цели ('discord' или 'game')."""
+        norm_target = self._normalize_target(target)
+        active_name = FAKE_TARGETS[norm_target]
+        active_path = os.path.join(self.bin_dir, active_name)
         if not os.path.isfile(active_path):
             return None
 
         active_hash = compute_file_sha256(active_path)
         matched_source = None
-        for fake in self.list_available_fakes():
+        for fake in self.list_available_fakes(target=norm_target):
             if fake["sha256"] == active_hash:
                 matched_source = fake["name"]
                 break
 
         return {
-            "name": ACTIVE_DISCORD_FAKE_NAME,
+            "name": active_name,
+            "target": norm_target,
             "path": active_path,
             "size": os.path.getsize(active_path),
             "sha256": active_hash,
             "matched_source": matched_source,
         }
 
-    def set_active_fake(self, fake_name: str) -> bool:
+    def set_active_fake(self, fake_name: str, target: str = "discord") -> bool:
         """
-        Устанавливает указанный .bin файл в качестве ACTIVE_DISCORD_UDP.bin.
-        Копирует файл в bin_dir и shared_bin_dir.
+        Устанавливает указанный .bin файл в качестве активного фейка
+        (ACTIVE_DISCORD_UDP.bin или ACTIVE_GAME_UDP.bin) и синхронизирует в shared_bin_dir.
         """
+        norm_target = self._normalize_target(target)
+        active_name = FAKE_TARGETS[norm_target]
+        if not fake_name or os.path.basename(fake_name) != fake_name:
+            logger.error(f"Invalid fake filename: {fake_name!r}")
+            return False
+
         src_path = os.path.join(self.bin_dir, fake_name)
         if not os.path.isfile(src_path):
             logger.error(f"Cannot set active fake: source file not found {src_path}")
             return False
 
-        dst_path = os.path.join(self.bin_dir, ACTIVE_DISCORD_FAKE_NAME)
-        shutil.copy2(src_path, dst_path)
-        self._sync_file_to_shared(dst_path, ACTIVE_DISCORD_FAKE_NAME)
-        logger.info(f"Set active Discord UDP fake to: {fake_name}")
+        dst_path = os.path.join(self.bin_dir, active_name)
+        if os.path.abspath(src_path) != os.path.abspath(dst_path):
+            shutil.copy2(src_path, dst_path)
+        self._sync_file_to_shared(dst_path, active_name)
+        label = "Game UDP" if norm_target == "game" else "Discord UDP"
+        logger.info(f"Set active {label} fake to: {fake_name}")
         return True
 
-    def ensure_active_fake(self, default_source: str = DEFAULT_DISCORD_FAKE_SOURCE) -> str:
+    def ensure_active_fake(
+        self,
+        default_source: Optional[str] = None,
+        target: str = "discord",
+    ) -> str:
         """
-        Гарантирует существование ACTIVE_DISCORD_UDP.bin.
-        Если отсутствует, инициализирует его из default_source.
+        Гарантирует существование активного фейка для цели ('discord' или 'game').
+        Если отсутствует, инициализирует его из default_source или резервного .bin файла.
         """
+        norm_target = self._normalize_target(target)
+        active_name = FAKE_TARGETS[norm_target]
         os.makedirs(self.bin_dir, exist_ok=True)
-        active_path = os.path.join(self.bin_dir, ACTIVE_DISCORD_FAKE_NAME)
+        active_path = os.path.join(self.bin_dir, active_name)
 
         if not os.path.isfile(active_path):
-            src_path = os.path.join(self.bin_dir, default_source)
-            if os.path.isfile(src_path):
-                shutil.copy2(src_path, active_path)
-                logger.info(f"Initialized {ACTIVE_DISCORD_FAKE_NAME} from {default_source}")
+            if default_source:
+                preferred_sources = [default_source]
+            elif norm_target == "game":
+                preferred_sources = list(DEFAULT_GAME_FAKE_FALLBACKS)
             else:
-                # Ищем любой доступный .bin файл
-                candidates = [f for f in os.listdir(self.bin_dir) if f.endswith(".bin") and f != ACTIVE_DISCORD_FAKE_NAME]
+                preferred_sources = [DEFAULT_DISCORD_FAKE_SOURCE]
+
+            initialized = False
+            for candidate in preferred_sources:
+                src_path = os.path.join(self.bin_dir, candidate)
+                if os.path.isfile(src_path):
+                    shutil.copy2(src_path, active_path)
+                    logger.info(f"Initialized {active_name} from {candidate}")
+                    initialized = True
+                    break
+
+            if not initialized:
+                candidates = sorted(
+                    f for f in os.listdir(self.bin_dir)
+                    if f.endswith(".bin") and f not in ACTIVE_FAKE_NAMES
+                )
                 if candidates:
                     fallback_source = candidates[0]
                     shutil.copy2(os.path.join(self.bin_dir, fallback_source), active_path)
-                    logger.info(f"Initialized {ACTIVE_DISCORD_FAKE_NAME} from fallback {fallback_source}")
+                    logger.info(f"Initialized {active_name} from fallback {fallback_source}")
                 else:
-                    # Создаем минимальную заглушку для тестов
                     with open(active_path, "wb") as f:
                         f.write(b"\x00" * 32)
-                    logger.warning(f"Created minimal stub for {ACTIVE_DISCORD_FAKE_NAME}")
+                    logger.warning(f"Created minimal stub for {active_name}")
 
-        self._sync_file_to_shared(active_path, ACTIVE_DISCORD_FAKE_NAME)
+        self._sync_file_to_shared(active_path, active_name)
         return active_path
 
-    def install_fake_from_bytes(self, filename: str, data: bytes, set_as_active: bool = False) -> str:
+    def ensure_all_active_fakes(self) -> Dict[str, str]:
+        """Гарантирует существование и синхронизацию обоих активных фейков (discord и game)."""
+        return {
+            "discord": self.ensure_active_fake(target="discord"),
+            "game": self.ensure_active_fake(target="game"),
+        }
+
+    def install_fake_from_bytes(
+        self,
+        filename: str,
+        data: bytes,
+        set_as_active: bool = False,
+        target: str = "discord",
+    ) -> str:
         """Сохраняет бинарный фейк из байтов."""
         if not filename.endswith(".bin"):
             filename += ".bin"
@@ -160,7 +235,7 @@ class FakesManager:
         self._sync_file_to_shared(target_path, filename)
 
         if set_as_active:
-            self.set_active_fake(filename)
+            self.set_active_fake(filename, target=target)
 
         logger.info(f"Installed fake payload: {filename} ({len(data)} bytes)")
         return target_path
