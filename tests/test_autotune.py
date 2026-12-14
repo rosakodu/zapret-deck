@@ -57,33 +57,7 @@ class TestAutotune(unittest.TestCase):
         self.assertEqual(clean_host("  gateway.discord.gg  "), "gateway.discord.gg")
 
     def test_inject_ttl(self):
-        # 1. Single profile without existing TTL
-        strat1 = "--filter-tcp=80,443 --dpi-desync=fake --dpi-desync-repeats=6"
-        res1 = inject_ttl(strat1, 8)
-        self.assertIn("--dpi-desync-ttl=8", res1)
-
-        # 2. Strategy with existing TTL -> replace
-        strat2 = "--filter-tcp=80,443 --dpi-desync=fake --dpi-desync-ttl=3 --dpi-desync-fooling=ts"
-        res2 = inject_ttl(strat2, 12)
-        self.assertIn("--dpi-desync-ttl=12", res2)
-        self.assertNotIn("--dpi-desync-ttl=3", res2)
-
-        # 3. Multi-profile with --new
-        strat3 = (
-            "--filter-tcp=80,443 --dpi-desync=fake --new "
-            "--filter-udp=443 --dpi-desync=fake --dpi-desync-ttl=5"
-        )
-        res3 = inject_ttl(strat3, 10)
-        tokens = res3.split()
-        ttl_tokens = [t for t in tokens if t.startswith("--dpi-desync-ttl=")]
-        self.assertEqual(len(ttl_tokens), 2)
-        self.assertTrue(all(t == "--dpi-desync-ttl=10" for t in ttl_tokens))
-
-        # 4. Clamping
-        self.assertIn("--dpi-desync-ttl=1", inject_ttl(strat1, -5))
-        self.assertIn("--dpi-desync-ttl=255", inject_ttl(strat1, 999))
-
-        # 5. v2 (nfqws2) strategy TTL injection preserves quotes and removes v1 TTL flags
+        # 1. v2 (nfqws2) strategy TTL injection preserves quotes and removes v1 TTL flags
         strat_v2 = (
             '--lua-init="@%LUA%blobs.lua" --name="Discord media" --filter-udp=443 '
             '--dpi-desync-ttl=9 --lua-desync=fake:blob=quic_google:ip_ttl=4'
@@ -94,6 +68,10 @@ class TestAutotune(unittest.TestCase):
         self.assertIn("--lua-desync=fake:blob=quic_google:ip_autottl=1,6-20:ip6_autottl=1,6-20", res_v2)
         self.assertNotIn("--dpi-desync-ttl=", res_v2)
         self.assertNotIn("ip_ttl=4", res_v2)
+
+        # 2. Clamping
+        self.assertIn("ip_autottl=1,1-20", inject_ttl("--lua-desync=fake:blob=x", -5))
+        self.assertIn("ip_autottl=1,255-255", inject_ttl("--lua-desync=fake:blob=x", 999))
 
     @patch("ssl.SSLContext.wrap_socket")
     @patch("socket.socket")
@@ -177,14 +155,14 @@ class TestAutotune(unittest.TestCase):
     @patch("zapret_deck.autotune.test_connectivity")
     def test_tune_ttl(self, mock_test):
         mock_manager = MagicMock()
-        base_args = "--filter-tcp=80,443 --dpi-desync=fake"
+        base_args = "--filter-tcp=80,443 --lua-desync=fake:blob=tls_google"
 
         def side_effect(targets, **kwargs):
             current_call_args = mock_manager.start.call_args[0][0]
             # TTL=4 works best
-            if "--dpi-desync-ttl=4" in current_call_args:
+            if "ip_autottl=1,4-20" in current_call_args:
                 return {"success": True, "success_rate": 1.0, "avg_latency_ms": 35.0}
-            elif "--dpi-desync-ttl=3" in current_call_args:
+            elif "ip_autottl=1,3-20" in current_call_args:
                 return {"success": True, "success_rate": 0.5, "avg_latency_ms": 60.0}
             else:
                 return {"success": False, "success_rate": 0.0, "avg_latency_ms": 0.0}
@@ -196,7 +174,7 @@ class TestAutotune(unittest.TestCase):
 
         self.assertTrue(res["success"])
         self.assertEqual(res["best_ttl"], 4)
-        self.assertIn("--dpi-desync-ttl=4", res["best_strategy_args"])
+        self.assertIn("ip_autottl=1,4-20", res["best_strategy_args"])
         self.assertEqual(res["best_success_rate"], 1.0)
         self.assertEqual(res["best_latency_ms"], 35.0)
 
@@ -227,11 +205,11 @@ class TestAsyncAutotune(unittest.IsolatedAsyncioTestCase):
     @patch("zapret_deck.autotune.test_connectivity_async")
     async def test_tune_ttl_async(self, mock_test_async):
         mock_manager = MagicMock()
-        base_args = "--filter-tcp=80,443 --dpi-desync=fake"
+        base_args = "--filter-tcp=80,443 --lua-desync=fake:blob=tls_google"
 
         async def side_effect(targets, **kwargs):
             call_args = mock_manager.start.call_args[0][0]
-            if "--dpi-desync-ttl=7" in call_args:
+            if "ip_autottl=1,7-20" in call_args:
                 return {"success": True, "success_rate": 1.0, "avg_latency_ms": 25.0}
             return {"success": False, "success_rate": 0.0, "avg_latency_ms": 0.0}
 
@@ -242,7 +220,7 @@ class TestAsyncAutotune(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(res["success"])
         self.assertEqual(res["best_ttl"], 7)
-        self.assertIn("--dpi-desync-ttl=7", res["best_strategy_args"])
+        self.assertIn("ip_autottl=1,7-20", res["best_strategy_args"])
 
 
 class TestQuicInitialVector(unittest.TestCase):

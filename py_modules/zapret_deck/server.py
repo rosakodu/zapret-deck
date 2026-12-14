@@ -233,19 +233,19 @@ class ZapretDeckApiServer:
         if method == "POST" and path == "/api/sync_strategies":
             repo = data.get("repo")
             branch = data.get("branch")
-            generation = data.get("generation") or "v1"
+            generation = data.get("generation") or "v2"
             if repo is not None and not isinstance(repo, str):
                 return 400, {"error": "Invalid repo: expected string"}
             if branch is not None and not isinstance(branch, str):
                 return 400, {"error": "Invalid branch: expected string"}
-            if not isinstance(generation, str) or generation.strip().lower() not in ("v1", "v2"):
+            if not isinstance(generation, str) or generation.strip().lower() != "v2":
                 return 400, {"error": f"Invalid generation: {generation}"}
             clean_repo = repo.strip() or None if isinstance(repo, str) else None
             clean_branch = branch.strip() or None if isinstance(branch, str) else None
             res = await self.plugin.sync_remote_strategies(
                 repo=clean_repo,
                 branch=clean_branch,
-                generation=generation.strip().lower(),
+                generation="v2",
             )
             return 200, res
 

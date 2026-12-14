@@ -1416,44 +1416,14 @@ async def test_connectivity_async(
 
 def inject_ttl(strategy_args: str, ttl: int) -> str:
     """
-    Внедряет или заменяет TTL в аргументах стратегии:
-    - для v1 (nfqws): --dpi-desync-ttl=<ttl> во все блоки desync (--new)
-    - для v2 (nfqws2): ip_autottl=1,<ttl>-20:ip6_autottl=1,<ttl>-20 в --lua-desync=...
+    Внедряет или заменяет TTL в аргументах стратегии nfqws2:
+    `ip_autottl=1,<ttl>-20:ip6_autottl=1,<ttl>-20` внутри `--lua-desync=...`.
     """
     clamped = max(1, min(255, int(ttl)))
     normalized_raw = replace_delayed_expansion(strategy_args)
     tokens = split_command_tokens(normalized_raw)
-
-    if detect_generation(normalized_raw, tokens) == "v2":
-        updated_tokens = inject_v2_ttl(tokens, clamped)
-        return " ".join(normalize_path_token(tok) for tok in updated_tokens)
-
-    new_tokens: List[str] = []
-    has_desync_in_block = False
-    has_ttl_in_block = False
-
-    for tok in tokens:
-        if tok == "--new":
-            if has_desync_in_block and not has_ttl_in_block:
-                new_tokens.append(f"--dpi-desync-ttl={clamped}")
-            new_tokens.append(tok)
-            has_desync_in_block = False
-            has_ttl_in_block = False
-            continue
-
-        if tok.startswith("--dpi-desync-ttl="):
-            new_tokens.append(f"--dpi-desync-ttl={clamped}")
-            has_ttl_in_block = True
-        elif tok.startswith("--dpi-desync="):
-            new_tokens.append(tok)
-            has_desync_in_block = True
-        else:
-            new_tokens.append(normalize_path_token(tok))
-
-    if has_desync_in_block and not has_ttl_in_block:
-        new_tokens.append(f"--dpi-desync-ttl={clamped}")
-
-    return " ".join(new_tokens)
+    updated_tokens = inject_v2_ttl(tokens, clamped)
+    return " ".join(normalize_path_token(tok) for tok in updated_tokens)
 
 
 # Compatibility aliases
@@ -1628,7 +1598,7 @@ class AutotuneManager:
 
     @staticmethod
     def _failed_rank_entry(
-        strat_name: str, strat_args: str, error: str, generation: str = "v1"
+        strat_name: str, strat_args: str, error: str, generation: str = "v2"
     ) -> Dict[str, Any]:
         return {
             "name": strat_name,
@@ -1647,7 +1617,7 @@ class AutotuneManager:
         strat_name: str,
         strat_args: str,
         metrics: Dict[str, Any],
-        generation: str = "v1",
+        generation: str = "v2",
     ) -> Dict[str, Any]:
         status = metrics.get("status")
         if status is None:

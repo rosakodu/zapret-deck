@@ -58,17 +58,19 @@ class TestRemoteFetcher(unittest.TestCase):
 
     @patch("zapret_deck.remote_fetcher.download_text")
     def test_fetch_bat_strategy(self, mock_download):
-        """Успешное скачивание и парсинг .bat файла."""
+        """Успешное скачивание и парсинг .bat файла nfqws2."""
         mock_download.return_value = (
             "@echo off\n"
-            "start \"\" /min \"%BIN%winws.exe\" "
-            "--wf-tcp=80,443 --filter-tcp=80,443 --dpi-desync=fake\n"
+            "start \"\" /min \"%BIN%winws2.exe\" "
+            "--wf-tcp-out=80,443 --lua-init=@\"%LUA%blobs.lua\" "
+            "--filter-tcp=80,443 --lua-desync=fake:blob=tls_google\n"
         )
-        res = fetch_bat_strategy("Flowseal/zapret-discord-youtube", "main", "general (ALT).bat")
+        res = fetch_bat_strategy("Flowseal/zapret-discord-youtube", "2.0.0", "general (ALT).bat")
         self.assertIsNotNone(res)
         self.assertEqual(res["name"], "general (ALT)")
+        self.assertEqual(res["generation"], "v2")
         self.assertIn("--filter-tcp=80,443", res["args"])
-        self.assertNotIn("--wf-tcp", res["args"])
+        self.assertNotIn("--wf-tcp-out", res["args"])
 
     @patch("zapret_deck.remote_fetcher.download_text", return_value=None)
     def test_fetch_bat_strategy_failure(self, mock_download):

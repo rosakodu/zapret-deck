@@ -10,7 +10,7 @@
 
 [🇺🇸 English](README.md) | [🇷🇺 Русский](README.ru.md) | [🇺🇦 Українська](README.uk.md) | [🇨🇳 简体中文](README.zh-CN.md) | [🇹🇼 繁體中文](README.zh-TW.md) | [🇸🇦 العربية](README.ar.md) | [🇮🇷 فارسی](README.fa.md) | [🇹🇷 Türkçe](README.tr.md)
 
-A Decky Loader plugin for Steam Deck that allows you to bypass DPI blocks (YouTube, Discord, etc.) using `zapret` (`nfqws`) desync strategies and connect to **Cloudflare WARP VPN** using `usque` with automatic system-wide routing.
+A Decky Loader plugin for Steam Deck that allows you to bypass DPI blocks (YouTube, Discord, etc.) using `zapret` (`nfqws2`) desync strategies and connect to **Cloudflare WARP VPN** using `usque` with automatic system-wide routing.
 
 ![Screenshot](assets/screenshot.png)
 
@@ -22,7 +22,7 @@ A Decky Loader plugin for Steam Deck that allows you to bypass DPI blocks (YouTu
 - **Desktop Mode System Tray Companion**: Native KDE Plasma system tray widget (StatusNotifierItem & DBusMenu) supporting 1-click toggling of Zapret & WARP, strategy selection, and auto-tuning directly on Desktop Mode without launching Steam.
 - **Native Decky Loader UI**: Clean, responsive layout seamlessly matching the Steam Deck Quick Access Menu style.
 - **Auto-Start & Persistence**: Automatically restores service state after console reboot or switching between Gaming and Desktop modes.
-- **High Speed & Low Overhead**: Runs at kernel level via `nfqws` and `nftables`, placing almost zero load on CPU or battery life.
+- **High Speed & Low Overhead**: Runs at kernel level via `nfqws2` and `nftables`, placing almost zero load on CPU or battery life.
 
 ## 📥 Installation
 

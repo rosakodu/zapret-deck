@@ -35,21 +35,15 @@ class ZapretManager:
     def __init__(self, plugin_dir: str, shared_dir: str = "/var/lib/zapret-deck"):
         self.plugin_dir = plugin_dir
         self.shared_dir = shared_dir
-        self.bin_path = os.path.join(plugin_dir, "bin", "nfqws")
-        self.bin_path_v2 = os.path.join(plugin_dir, "bin", "nfqws2")
+        self.bin_path = os.path.join(plugin_dir, "bin", "nfqws2")
         self.log_file = os.path.join(plugin_dir, "zapret.log")
         self.fakes_manager = FakesManager(os.path.join(plugin_dir, "bin"), shared_dir=shared_dir)
         self.game_filter = GameFilterManager(enabled=True)
         self.process = None
 
-    def get_bin_path(self, generation: str = "v1") -> str:
-        """Возвращает путь к бинарнику nfqws (v1) или nfqws2 (v2)."""
-        if generation == "v2":
-            return os.path.join(self.plugin_dir, "bin", "nfqws2")
-        default_v1 = os.path.join(self.plugin_dir, "bin", "nfqws")
-        if os.path.isfile(default_v1) or not os.path.isfile(self.bin_path):
-            return default_v1
-        return self.bin_path
+    def get_bin_path(self) -> str:
+        """Возвращает путь к бинарнику nfqws2."""
+        return os.path.join(self.plugin_dir, "bin", "nfqws2")
 
     def _ensure_active_game_fake(self, local_bin_dir: str, shared_bin: str):
         """Гарантирует наличие ACTIVE_GAME_UDP.bin в bin и shared/bin."""
@@ -134,7 +128,7 @@ class ZapretManager:
             return False
         return False
 
-    def _wait_for_queue(self, process: subprocess.Popen, binary_name: str = "nfqws"):
+    def _wait_for_queue(self, process: subprocess.Popen, binary_name: str = "nfqws2"):
         deadline = time.monotonic() + 3
         while True:
             exit_code = process.poll()
@@ -159,7 +153,7 @@ class ZapretManager:
             return -1, "", str(e)
 
     def is_running(self) -> bool:
-        """Проверяет, запущен ли nfqws/nfqws2"""
+        """Проверяет, запущен ли nfqws2"""
         return self.process is not None and self.process.poll() is None
 
     def clear_nftables(self):
@@ -188,10 +182,9 @@ class ZapretManager:
         tcp_ports: str = "80,443",
         udp_ports: str = "443",
         enable_game_filter: bool = True,
-        generation: str = "v1",
     ):
-        """Создает правила nftables для перенаправления HTTP/HTTPS/QUIC в nfqws/nfqws2"""
-        logger.info(f"Setting up nftables rules ({generation}) for TCP: {tcp_ports}, UDP: {udp_ports}...")
+        """Создает правила nftables для перенаправления HTTP/HTTPS/QUIC в nfqws2"""
+        logger.info(f"Setting up nftables rules for TCP: {tcp_ports}, UDP: {udp_ports}...")
         
         # 1. Создаем inet таблицу zapretunix (если её нет)
         rc, _, err = self._run_cmd(["nft", "add", "table", "inet", TABLE_NAME])
@@ -246,12 +239,13 @@ class ZapretManager:
                 raise Exception(f"Failed to add UDP redirect rule: {err}")
 
     def start(self, strategy_args: str, hostlist_file: str = None):
-        """Запускает nfqws (v1) или nfqws2 (v2) с выбранной стратегией"""
+        """Запускает nfqws2 с выбранной стратегией"""
         parsed = parse_strategy_string(strategy_args)
-        generation = getattr(parsed, "generation", "v1")
-        binary_name = "nfqws2" if generation == "v2" else "nfqws"
-        bin_path = self.get_bin_path(generation)
-        logger.info(f"Starting zapret ({binary_name}, {generation}) with strategy args: {strategy_args}")
+        if not parsed.clean_args_list:
+            raise ValueError("Strategy produced no valid nfqws2 arguments")
+        binary_name = "nfqws2"
+        bin_path = self.get_bin_path()
+        logger.info(f"Starting zapret ({binary_name}) with strategy args: {strategy_args}")
         self.stop()
         if self.is_nfqueue_busy():
             raise RuntimeError(f"NFQUEUE {QUEUE_NUM} is already in use")
@@ -317,7 +311,7 @@ class ZapretManager:
                     if os.path.isfile(src_file):
                         shutil.copy2(src_file, os.path.join(shared_lua, filename))
 
-            # 6. Устанавливаем права 755 и владельца nobody, чтобы nfqws/nfqws2 мог читать файлы
+            # 6. Устанавливаем права 755 и владельца nobody, чтобы nfqws2 мог читать файлы
             self._run_cmd(["chmod", "-R", "755", shared_dir])
             self._run_cmd(["chown", "-R", "nobody:nobody", shared_dir])
         except Exception as e:
@@ -329,34 +323,25 @@ class ZapretManager:
             for arg in parsed.clean_args_list
         ]
 
-        if generation == "v2":
-            args = [
-                bin_path,
-                f"--qnum={QUEUE_NUM}",
-                "--user=nobody",
-                f"--fwmark={FWMARK}",
-                *filtered_args,
-            ]
-        else:
-            args = [bin_path, f"--qnum={QUEUE_NUM}", "--user=nobody", *filtered_args]
+        args = [
+            bin_path,
+            f"--qnum={QUEUE_NUM}",
+            "--user=nobody",
+            f"--fwmark={FWMARK}",
+            *filtered_args,
+        ]
 
         try:
             logger.info("Starting %s. Log file: %s", binary_name, self.log_file)
             clean_env = os.environ.copy()
             clean_env.pop("LD_LIBRARY_PATH", None)
-            popen_kwargs = {}
-            if generation == "v2":
-                clean_env["EXEDIR"] = shared_dir
-                popen_kwargs["cwd"] = shared_dir
+            clean_env["EXEDIR"] = shared_dir
             with open(self.log_file, "a") as log:
                 self.process = subprocess.Popen(
-                    args, stdout=log, stderr=log, start_new_session=True, env=clean_env, **popen_kwargs
+                    args, stdout=log, stderr=log, start_new_session=True, env=clean_env, cwd=shared_dir
                 )
             self._wait_for_queue(self.process, binary_name=binary_name)
-            if generation == "v2":
-                self.setup_nftables(parsed.tcp_ports, parsed.udp_ports, generation="v2")
-            else:
-                self.setup_nftables(parsed.tcp_ports, parsed.udp_ports)
+            self.setup_nftables(parsed.tcp_ports, parsed.udp_ports)
             if not self.is_running():
                 raise RuntimeError(f"{binary_name} exited during startup. See {self.log_file}")
         except Exception:
@@ -383,5 +368,5 @@ class ZapretManager:
         return parse_strategy_string(strategy_input)
 
     def apply_bat_file(self, bat_path: str, hostlist_file: str = None):
-        """Запускает nfqws/nfqws2 напрямую из файла .bat стратегии."""
+        """Запускает nfqws2 напрямую из файла .bat стратегии."""
         return self.start(bat_path, hostlist_file=hostlist_file)

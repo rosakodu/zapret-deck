@@ -1,6 +1,6 @@
 {
   "name": "zapret-deck",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Standalone Zapret and WARP (MASQUE) bypass for Decky Loader",
   "type": "module",
   "scripts": {
@@ -13,7 +13,7 @@
     "url": "git+https://github.com/rosakodu/zapret-deck.git"
   },
   "remote-binary": {
-    "nfqws": "https://github.com/bol-van/zapret",
+    "nfqws2": "https://github.com/bol-van/zapret2",
     "usque": "https://github.com/cnsilva/usque"
   },
   "keywords": [

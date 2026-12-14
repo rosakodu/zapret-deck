@@ -32,12 +32,12 @@ from zapret_deck.zapret_manager import ZapretManager
 from zapret_deck.warp_manager import WarpManager
 from zapret_deck.strategies import DEFAULT_STRATEGIES
 from zapret_deck.server import ZapretDeckApiServer
-from zapret_deck.bat_parser import parse_strategy_string, ParsedStrategy
+from zapret_deck.bat_parser import parse_strategy_string, ParsedStrategy, detect_generation
 from zapret_deck.fakes_manager import FakesManager
 from zapret_deck.autotune import AutotuneManager, inject_ttl
 from zapret_deck.diagnostics import run_system_diagnostics, check_nfqueue_status
 from zapret_deck.gamefilter import GameFilterManager
-from zapret_deck.remote_fetcher import RemoteFetcher
+from zapret_deck.remote_fetcher import RemoteFetcher, fetch_remote_lists
 from zapret_deck import discord_fixer
 from tray.desktop_integration import (
     set_autostart,
@@ -116,27 +116,34 @@ class Plugin:
                 self.zapret_manager.game_filter.disable()
 
     def get_all_strategies(self) -> list:
-        """Возвращает список стандартных и пользовательских стратегий"""
-        strategies = list(DEFAULT_STRATEGIES)
+        """Возвращает список стандартных и пользовательских стратегий nfqws2"""
+        strategies_by_name = {s["name"]: dict(s) for s in DEFAULT_STRATEGIES}
+        ordered_names = [s["name"] for s in DEFAULT_STRATEGIES]
         if os.path.isfile(CUSTOM_STRATEGIES_FILE):
             try:
                 with open(CUSTOM_STRATEGIES_FILE, "r", encoding="utf-8") as f:
                     custom = json.load(f)
                     if isinstance(custom, list):
                         for item in custom:
-                            if isinstance(item, dict) and "name" in item and "args" in item:
-                                gen = item.get("generation")
-                                label = f"{item['name']} [v2] [User]" if gen == "v2" else f"{item['name']} [User]"
-                                entry = {
+                            if not (isinstance(item, dict) and "name" in item and "args" in item):
+                                continue
+                            gen = item.get("generation") or detect_generation(item["args"])
+                            if gen != "v2":
+                                continue
+                            name = item["name"]
+                            if name in strategies_by_name:
+                                strategies_by_name[name]["args"] = item["args"]
+                            else:
+                                label = f"{name} [User]"
+                                strategies_by_name[label] = {
                                     "name": label,
                                     "args": item["args"],
                                 }
-                                if gen:
-                                    entry["generation"] = gen
-                                strategies.append(entry)
+                                if label not in ordered_names:
+                                    ordered_names.append(label)
             except Exception as e:
                 decky.logger.error(f"Failed to load custom strategies: {e}")
-        return strategies
+        return [strategies_by_name[n] for n in ordered_names]
 
     def load_settings(self):
         if os.path.exists(SETTINGS_FILE):
@@ -145,6 +152,20 @@ class Plugin:
                     self.settings = json.load(f)
             except Exception as e:
                 logger.error(f"Failed to load settings: {e}")
+
+        # Автоматическая миграция устаревшей v1-стратегии или старого формата с --wf-* на nfqws2
+        current = self.settings.get("current_strategy", "")
+        if current:
+            if detect_generation(current) != "v2":
+                logger.info("Migrating legacy v1 strategy in settings.json to default nfqws2 strategy")
+                self.settings["current_strategy"] = DEFAULT_STRATEGIES[0]["args"]
+                self.settings.pop("autotuned_strategy_name", None)
+                self.save_settings()
+            elif current.lstrip().startswith("--wf-"):
+                normalized = parse_strategy_string(current).clean_args
+                if normalized and normalized != current:
+                    self.settings["current_strategy"] = normalized
+                    self.save_settings()
 
     def save_settings(self):
         try:
@@ -233,10 +254,17 @@ class Plugin:
         """Возвращает статус плагина"""
         current_args = self.settings.get("current_strategy", "")
         current_name = ""
-        for s in self.get_all_strategies():
+        all_strategies = self.get_all_strategies()
+        for s in all_strategies:
             if s["args"] == current_args:
                 current_name = s["name"]
                 break
+        if not current_name and current_args:
+            norm_current = parse_strategy_string(current_args).clean_args
+            for s in all_strategies:
+                if parse_strategy_string(s["args"]).clean_args == norm_current:
+                    current_name = s["name"]
+                    break
         return {
             "zapret_enabled": self.settings.get("zapret_enabled", False),
             "warp_enabled": self.settings.get("warp_enabled", False),
@@ -554,7 +582,7 @@ class Plugin:
 
     @_rpc
     async def parse_bat_strategy(self, bat_content_or_path: str, name: str = "") -> dict:
-        """Парсит Windows .bat файл или строку стратегии в Linux аргументы nfqws"""
+        """Парсит Windows .bat файл или строку стратегии в Linux аргументы nfqws2"""
         parsed = parse_strategy_string(bat_content_or_path, name=name)
         return {
             "success": True,
@@ -605,7 +633,6 @@ class Plugin:
             self.zapret_manager.setup_nftables(
                 parsed.tcp_ports,
                 parsed.udp_ports,
-                generation=getattr(parsed, "generation", "v1"),
             )
 
         return {
@@ -615,22 +642,17 @@ class Plugin:
 
     @_rpc
     async def sync_remote_strategies(
-        self, repo: str = None, branch: str = None, generation: str = "v1"
+        self, repo: str = None, branch: str = None, generation: str = "v2"
     ) -> dict:
-        """Загружает свежие .bat стратегии (v1 или v2) из GitHub репозитория в custom_strategies.json"""
-        gen = (generation or "v1").strip().lower()
-        if gen not in ("v1", "v2"):
+        """Загружает свежие .bat стратегии nfqws2 из GitHub репозитория в custom_strategies.json"""
+        gen = (generation or "v2").strip().lower()
+        if gen != "v2":
             return {"success": False, "error": f"Invalid generation: {generation}"}
 
-        if gen == "v2":
-            kwargs = {"repo": repo, "merge": True}
-            if branch:
-                kwargs["tag"] = branch
-            res = await asyncio.to_thread(self.remote_fetcher.sync_v2, **kwargs)
-        else:
-            res = await asyncio.to_thread(
-                self.remote_fetcher.sync, repo=repo, branch=branch, merge=True
-            )
+        kwargs = {"repo": repo, "merge": True, "generation": "v2"}
+        if branch:
+            kwargs["branch"] = branch
+        res = await asyncio.to_thread(self.remote_fetcher.sync, **kwargs)
 
         if os.path.isdir("/home/deck") and os.path.isfile(CUSTOM_STRATEGIES_FILE):
             try:
@@ -652,54 +674,31 @@ class Plugin:
 
     @_rpc
     async def update_resources(self) -> dict:
-        """Скачивает обновленные листы доменов с GitHub"""
-        logger.info("Updating resources from GitHub...")
-        
-        lists_to_update = [
-            "list-general.txt",
-            "list-google.txt",
-            "list-exclude.txt",
-            "ipset-all.txt",
-            "ipset-exclude.txt"
-        ]
-        
-        lists_dir = os.path.join(plugin_dir, "lists")
-        os.makedirs(lists_dir, exist_ok=True)
-        
-        updated_count = 0
-        import urllib.request
-        
-        # Создаем SSL-контекст без проверки сертификатов для обхода проблем с CA-bundle на Steam Deck
-        ssl_context = None
-        try:
-            import ssl
-            ssl_context = ssl._create_unverified_context()
-        except Exception:
-            pass
-            
-        for lst in lists_to_update:
-            url = f"https://raw.githubusercontent.com/Sergeydigl3/zapret-discord-youtube-linux/master/lists/{lst}"
+        """Скачивает обновленные списки доменов и стратегии nfqws2 с GitHub"""
+        logger.info("Updating lists and strategies from GitHub...")
+        lists_dir = os.path.join(self.plugin_dir, "lists")
+
+        updated_count = await asyncio.to_thread(fetch_remote_lists, lists_dir)
+        strat_res = await asyncio.to_thread(self.remote_fetcher.sync, merge=True, generation="v2")
+        updated_strategies = strat_res.get("downloaded_count", 0) if strat_res.get("success") else 0
+
+        if os.path.isdir("/home/deck") and os.path.isfile(CUSTOM_STRATEGIES_FILE):
             try:
-                loop = asyncio.get_event_loop()
-                def _download():
-                    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-                    with urllib.request.urlopen(req, timeout=10, context=ssl_context) as response:
-                        return response.read()
-                
-                content = await loop.run_in_executor(None, _download)
-                with open(os.path.join(lists_dir, lst), "wb") as f:
-                    f.write(content)
-                logger.info(f"Successfully updated list: {lst}")
-                updated_count += 1
-            except Exception as e:
-                logger.error(f"Failed to update list {lst}: {e}")
-                
+                import shutil
+                shutil.chown(CUSTOM_STRATEGIES_FILE, user="deck", group="deck")
+            except Exception:
+                pass
+
         # Если сейчас включен zapret, перезапускаем его
         if self.settings.get("zapret_enabled", False):
             strategy = self.settings.get("current_strategy", DEFAULT_STRATEGIES[0]["args"])
             self.zapret_manager.start(strategy, HOSTLIST_FILE)
-            
-        return {"success": True, "updated_lists": updated_count}
+
+        return {
+            "success": (updated_count > 0 or updated_strategies > 0),
+            "updated_lists": updated_count,
+            "updated_strategies": updated_strategies,
+        }
 
     @_rpc
     async def open_url(self, url: str) -> dict:

@@ -1,7 +1,6 @@
 """
-remote_fetcher.py - Download and parse Windows .bat strategies from GitHub upstream.
-Converts remote .bat files (both v1 nfqws and v2 nfqws2) to Linux arguments
-and saves them to custom_strategies.json.
+remote_fetcher.py - Download and parse Windows .bat strategies and lists from GitHub upstream.
+Converts remote nfqws2 .bat files to Linux arguments and saves them to custom_strategies.json.
 """
 
 import os
@@ -22,29 +21,44 @@ except ImportError:
 logger = logging.getLogger("zapret-deck.fetcher")
 
 DEFAULT_UPSTREAM_REPO = "Flowseal/zapret-discord-youtube"
-DEFAULT_BRANCH = "main"
-DEFAULT_V1_TAG = "1.10.4"
+DEFAULT_BRANCH = "2.0.0"
 DEFAULT_V2_TAG = "2.0.0"
 
-# Common default strategy files from Flowseal repo
+# Default nfqws2 strategy files from Flowseal 2.0.0 repo
 DEFAULT_BAT_FILES = [
     "general.bat",
     "general (ALT).bat",
-    "general (ALT 2).bat",
-    "general (ALT 3).bat",
-    "general (ALT 4).bat",
-    "general (ALT 5).bat",
-    "general (ALT 6).bat",
-    "general (ALT 7).bat",
-    "general (ALT 8).bat",
-    "general (ALT 9).bat",
-    "general (ALT 10).bat",
-    "general (ALT 11).bat",
-    "general (ALT 12).bat",
+    "general (ALT2).bat",
+    "general (ALT3).bat",
+    "general (ALT4).bat",
+    "general (ALT5).bat",
+    "general (ALT6).bat",
+    "general (ALT7).bat",
+    "general (ALT8).bat",
+    "general (ALT9).bat",
+    "general (ALT10).bat",
+    "general (ALT11).bat",
+    "general (ALT12).bat",
+    "general (ALT13).bat",
+    "general (ALT14).bat",
+    "general (EXP).bat",
+    "general (FAKE TLS AUTO).bat",
     "general (FAKE TLS AUTO ALT).bat",
     "general (FAKE TLS AUTO ALT2).bat",
     "general (FAKE TLS AUTO ALT3).bat",
-    "discord.bat",
+    "general (FAKE TLS AUTO ALT4).bat",
+    "general (SIMPLE FAKE).bat",
+    "general (SIMPLE FAKE ALT).bat",
+    "general (SIMPLE FAKE ALT2).bat",
+]
+
+DEFAULT_LIST_FILES = [
+    "list-general.txt",
+    "list-google.txt",
+    "list-exclude.txt",
+    "ipset-all.txt",
+    "ipset-all.txt.backup",
+    "ipset-exclude.txt",
 ]
 
 
@@ -136,16 +150,47 @@ def fetch_bat_strategy(
     return None
 
 
+def fetch_remote_lists(
+    lists_dir: str,
+    repo: str = DEFAULT_UPSTREAM_REPO,
+    branch: str = DEFAULT_BRANCH,
+    files: Optional[List[str]] = None,
+    timeout: int = 10,
+) -> int:
+    """Скачивает актуальные списки доменов/IP из upstream репозитория."""
+    os.makedirs(lists_dir, exist_ok=True)
+    target_files = files or DEFAULT_LIST_FILES
+    quoted_ref = urllib.parse.quote(branch, safe="")
+    updated_count = 0
+    ctx = _get_ssl_context()
+
+    for lst in target_files:
+        quoted_name = urllib.parse.quote(lst)
+        url = f"https://raw.githubusercontent.com/{repo}/{quoted_ref}/lists/{quoted_name}"
+        req = urllib.request.Request(url, headers={"User-Agent": "zapret-deck/2.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                content = resp.read()
+            with open(os.path.join(lists_dir, lst), "wb") as f:
+                f.write(content)
+            logger.info(f"Successfully updated list: {lst}")
+            updated_count += 1
+        except Exception as e:
+            logger.error(f"Failed to update list {lst}: {e}")
+
+    return updated_count
+
+
 def fetch_remote_strategies(
     repo: str = DEFAULT_UPSTREAM_REPO,
     branch: str = DEFAULT_BRANCH,
     files: Optional[List[str]] = None,
     timeout: int = 10,
-    generation: Optional[str] = None,
+    generation: Optional[str] = "v2",
     gamefilter_tcp: bool = False,
     gamefilter_udp: bool = False,
 ) -> List[Dict[str, str]]:
-    """Скачивает и конвертирует список .bat стратегий из репозитория (ветка или тег)."""
+    """Скачивает и конвертирует список .bat стратегий nfqws2 из репозитория (ветка или тег)."""
     bat_list = files or get_repo_bat_files(repo, branch, timeout=timeout)
     strategies: List[Dict[str, str]] = []
 
@@ -162,7 +207,7 @@ def fetch_remote_strategies(
         else:
             strat = fetch_bat_strategy(repo, branch, fname, timeout=timeout)
         if strat:
-            if generation and strat.get("generation", "v1") != generation:
+            if generation and strat.get("generation", "v2") != generation:
                 continue
             strategies.append(strat)
 
@@ -211,7 +256,7 @@ def save_strategies_to_json(
 
 
 class RemoteFetcher:
-    """Менеджер синхронизации внешних стратегий zapret (v1 и v2)."""
+    """Менеджер синхронизации внешних стратегий zapret2 (nfqws2)."""
 
     def __init__(
         self,
@@ -230,26 +275,23 @@ class RemoteFetcher:
         tag: Optional[str] = None,
         files: Optional[List[str]] = None,
         merge: bool = True,
-        generation: Optional[str] = None,
+        generation: Optional[str] = "v2",
         gamefilter_tcp: bool = False,
         gamefilter_udp: bool = False,
     ) -> Dict[str, Any]:
-        """Загружает свежие стратегии (v1 или v2 по ветке/тегу) и сохраняет в custom_strategies.json."""
+        """Загружает свежие стратегии nfqws2 из репозитория и сохраняет в custom_strategies.json."""
         target_repo = repo or self.repo
         target_ref = tag or branch or self.branch
 
         try:
-            if generation or gamefilter_tcp or gamefilter_udp:
-                downloaded = fetch_remote_strategies(
-                    target_repo,
-                    target_ref,
-                    files=files,
-                    generation=generation,
-                    gamefilter_tcp=gamefilter_tcp,
-                    gamefilter_udp=gamefilter_udp,
-                )
-            else:
-                downloaded = fetch_remote_strategies(target_repo, target_ref, files=files)
+            downloaded = fetch_remote_strategies(
+                target_repo,
+                target_ref,
+                files=files,
+                generation=generation,
+                gamefilter_tcp=gamefilter_tcp,
+                gamefilter_udp=gamefilter_udp,
+            )
             if not downloaded:
                 return {
                     "success": False,
@@ -259,7 +301,7 @@ class RemoteFetcher:
                 }
 
             total_saved = save_strategies_to_json(downloaded, self.custom_file, merge=merge)
-            generations = sorted({s.get("generation", "v1") for s in downloaded})
+            generations = sorted({s.get("generation", "v2") for s in downloaded})
             return {
                 "success": True,
                 "count": total_saved,
@@ -286,7 +328,7 @@ class RemoteFetcher:
         gamefilter_tcp: bool = False,
         gamefilter_udp: bool = False,
     ) -> Dict[str, Any]:
-        """Синхронизирует v2 (nfqws2) стратегии из указанного тега (по умолчанию 2.0.0)."""
+        """Совместимый алиас для синхронизации стратегий nfqws2."""
         return self.sync(
             repo=repo,
             tag=tag,

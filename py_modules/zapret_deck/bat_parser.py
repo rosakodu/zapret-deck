@@ -1,8 +1,8 @@
 """
-bat_parser.py - Parser for Windows .bat/.cmd scripts and winws/winws2/nfqws/nfqws2 arguments.
-Converts Windows winws/winws2 strategies and batch files into Linux nfqws/nfqws2 arguments,
-extracts TCP and UDP ports, detects generation (v1/v2), adapts path variables,
-expands GameFilter placeholders, and cleans incompatible flags.
+bat_parser.py - Parser for Windows .bat/.cmd scripts and winws2/nfqws2 arguments.
+Converts Windows winws2 strategies and batch files into Linux nfqws2 arguments,
+extracts TCP and UDP ports, adapts path variables, expands GameFilter placeholders,
+and cleans incompatible flags.
 """
 
 import os
@@ -14,7 +14,7 @@ DEFAULT_TCP_PORTS = "80,443"
 DEFAULT_UDP_PORTS = "443"
 DEFAULT_GAMEFILTER_PORTS = "1024-65535"
 
-# Windows and daemon flags to strip from Linux nfqws/nfqws2 arguments
+# Windows, daemon, and legacy v1 flags to strip from Linux nfqws2 arguments
 STRIP_FLAG_PREFIXES = (
     "--wf-",
     "--windivert=",
@@ -24,6 +24,7 @@ STRIP_FLAG_PREFIXES = (
     "--uid=",
     "--qnum=",
     "--fwmark=",
+    "--dpi-desync",
 )
 
 # Empty filters that crash nfqws/nfqws2 or widen desync unintentionally
@@ -62,9 +63,6 @@ _PATH_FLAG_PREFIXES = (
     "--ipset-exclude=",
     "--blob=",
     "--lua-init=",
-    "--dpi-desync-fake-",
-    "--dpi-desync-split-seqovl-pattern=",
-    "--dpi-desync-fakedsplit-pattern=",
 )
 _V2_TTL_SUBKEYS = {"ip_autottl", "ip6_autottl", "ip_ttl", "ip6_ttl"}
 _BATCH_VAR_RE = re.compile(r"^%[A-Za-z0-9_~:-]+%$")
@@ -79,7 +77,7 @@ class ParsedStrategy:
     clean_args: str
     clean_args_list: List[str] = field(default_factory=list)
     raw_cmd: str = ""
-    generation: str = "v1"
+    generation: str = "v2"
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -170,20 +168,24 @@ def split_command_tokens(cmd: str) -> List[str]:
 
 def detect_generation(raw_cmd: str, tokens: List[str] = None) -> str:
     """
-    Определяет поколение стратегии:
-    - 'v2', если присутствуют winws2, nfqws2, --lua-init, --lua-desync или --wf-tcp-out/--wf-udp-out
-    - 'v1' во всех остальных случаях
+    Проверяет поколение стратегии. Возвращает 'v2' (nfqws2), или 'v1' для устаревших
+    строк без признаков nfqws2 (используется для миграции и фильтрации).
     """
     lower_cmd = raw_cmd.lower()
     if "winws2" in lower_cmd or "nfqws2" in lower_cmd:
         return "v2"
 
     check_tokens = tokens if tokens is not None else split_command_tokens(raw_cmd)
+    has_v1_desync = False
     for tok in check_tokens:
         t_low = tok.lower()
         if t_low.startswith(("--lua-init", "--lua-desync", "--wf-tcp-out=", "--wf-udp-out=")):
             return "v2"
-    return "v1"
+        if t_low.startswith("--dpi-desync"):
+            has_v1_desync = True
+    if "winws" in lower_cmd or "nfqws" in lower_cmd or has_v1_desync:
+        return "v1"
+    return "v2"
 
 
 def _deduplicate_ports(port_strings: List[str]) -> str:
@@ -519,15 +521,14 @@ def join_bat_lines(content: str) -> List[str]:
 
 
 def _find_command_line(lines: List[str]) -> str:
-    """Находит основную строку вызова winws/winws2/nfqws/nfqws2 или блок аргументов."""
+    """Находит основную строку вызова winws2/nfqws2 или блок аргументов."""
     markers = (
-        "winws",
-        "nfqws",
-        "--dpi-desync",
+        "winws2",
+        "nfqws2",
         "--lua-init",
         "--lua-desync",
-        "--wf-tcp",
-        "--wf-udp",
+        "--wf-tcp-out",
+        "--wf-udp-out",
         "--filter-tcp",
         "--filter-udp",
     )
@@ -570,7 +571,7 @@ def parse_bat_content(
     raw_tokens = split_command_tokens(normalized_cmd)
     generation = detect_generation(normalized_cmd, raw_tokens)
 
-    # Отрезаем префикс запуска (start, title, /min, %BIN%winws.exe, %BIN%winws2.exe)
+    # Отрезаем префикс запуска (start, title, /min, %BIN%winws2.exe)
     start_idx = 0
     for idx, tok in enumerate(raw_tokens):
         if tok.startswith("--"):
@@ -581,7 +582,7 @@ def parse_bat_content(
     # Извлекаем порты до очистки --wf-tcp* / --wf-udp*
     tcp_ports, udp_ports = extract_ports(tokens)
 
-    # Очищаем аргументы от Windows флагов, пустых GameFilter-групп и адаптируем пути
+    # Очищаем аргументы от Windows/устаревших флагов, пустых GameFilter-групп и адаптируем пути
     clean_arg_tokens, exec_args_list = _clean_tokens_with_exec(tokens)
     clean_args_str = " ".join(clean_arg_tokens)
 

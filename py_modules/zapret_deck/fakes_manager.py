@@ -13,7 +13,7 @@ logger = logging.getLogger("zapret-deck.fakes")
 
 ACTIVE_DISCORD_FAKE_NAME = "ACTIVE_DISCORD_UDP.bin"
 ACTIVE_GAME_FAKE_NAME = "ACTIVE_GAME_UDP.bin"
-DEFAULT_DISCORD_FAKE_SOURCE = "quic_initial_dbankcloud_ru.bin"
+DEFAULT_DISCORD_FAKE_SOURCE = "quic_initial_www_google_com.bin"
 DEFAULT_GAME_FAKE_SOURCE = "quic_initial_www_google_com.bin"
 DEFAULT_GAME_FAKE_FALLBACKS = (
     "quic_initial_www_google_com.bin",

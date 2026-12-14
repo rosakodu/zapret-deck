@@ -229,16 +229,16 @@ start "zapret" /min "%BIN%winws.exe" ^
             "success": True,
             "count": 3,
             "downloaded_count": 3,
-            "strategies": [{"name": "s1", "args": "--args1"}],
+            "strategies": [{"name": "s1", "args": "--lua-desync=fake", "generation": "v2"}],
         }
         res = await self.plugin.sync_remote_strategies(repo="test/repo")
         self.assertTrue(res["success"])
         self.assertEqual(res["count"], 3)
-        mock_sync.assert_called_once_with(repo="test/repo", branch=None, merge=True)
+        mock_sync.assert_called_once_with(repo="test/repo", merge=True, generation="v2")
 
-    @patch("zapret_deck.remote_fetcher.RemoteFetcher.sync_v2")
-    async def test_sync_remote_strategies_v2_rpc(self, mock_sync_v2):
-        mock_sync_v2.return_value = {
+    @patch("zapret_deck.remote_fetcher.RemoteFetcher.sync")
+    async def test_sync_remote_strategies_v2_rpc(self, mock_sync):
+        mock_sync.return_value = {
             "success": True,
             "count": 2,
             "downloaded_count": 2,
@@ -249,24 +249,56 @@ start "zapret" /min "%BIN%winws.exe" ^
         res = await self.plugin.sync_remote_strategies(generation="v2")
         self.assertTrue(res["success"])
         self.assertEqual(res["downloaded_count"], 2)
-        mock_sync_v2.assert_called_once_with(repo=None, merge=True)
+        mock_sync.assert_called_once_with(repo=None, merge=True, generation="v2")
 
-        mock_sync_v2.reset_mock()
+        mock_sync.reset_mock()
         res_branch = await self.plugin.sync_remote_strategies(repo="Flowseal/zapret-discord-youtube", branch="2.0.1", generation="v2")
         self.assertTrue(res_branch["success"])
-        mock_sync_v2.assert_called_once_with(repo="Flowseal/zapret-discord-youtube", tag="2.0.1", merge=True)
+        mock_sync.assert_called_once_with(repo="Flowseal/zapret-discord-youtube", branch="2.0.1", merge=True, generation="v2")
 
-        bad = await self.plugin.sync_remote_strategies(generation="v3")
+        bad = await self.plugin.sync_remote_strategies(generation="v1")
         self.assertFalse(bad["success"])
 
-        # Verify custom_strategies.json with generation=v2 surfaces cleanly in get_strategies/get_status
+        # Verify custom_strategies.json updates built-in strategy without [v2] clutter and skips v1 entries
         import json as _json
         with open(main.CUSTOM_STRATEGIES_FILE, "w", encoding="utf-8") as f:
-            _json.dump([{"name": "general", "args": "--lua-init=@%LUA%blobs.lua", "generation": "v2"}], f)
+            _json.dump([
+                {"name": "legacy_v1", "args": "--filter-tcp=80 --dpi-desync=fake", "generation": "v1"},
+                {"name": "general", "args": "--lua-init=@%LUA%blobs.lua --lua-desync=fake", "generation": "v2"},
+                {"name": "MyCustom", "args": "--lua-init=@%LUA%blobs.lua --lua-desync=multisplit:pos=1", "generation": "v2"},
+            ], f)
         all_strats = await self.plugin.get_strategies()
-        v2_items = [s for s in all_strats if s["name"] == "general [v2] [User]"]
-        self.assertEqual(len(v2_items), 1)
-        self.assertEqual(v2_items[0]["generation"], "v2")
+        names = [s["name"] for s in all_strats]
+        self.assertIn("general", names)
+        self.assertNotIn("general [v2] [User]", names)
+        self.assertNotIn("legacy_v1 [User]", names)
+        self.assertIn("MyCustom [User]", names)
+        gen_entry = next(s for s in all_strats if s["name"] == "general")
+        self.assertEqual(gen_entry["args"], "--lua-init=@%LUA%blobs.lua --lua-desync=fake")
+
+    async def test_legacy_v1_settings_migration(self):
+        import json as _json
+        with open(main.SETTINGS_FILE, "w", encoding="utf-8") as f:
+            _json.dump({
+                "zapret_enabled": True,
+                "current_strategy": "--wf-tcp=80,443 --filter-tcp=80,443 --dpi-desync=fake",
+                "autotuned_strategy_name": "ALT",
+            }, f)
+        self.plugin.load_settings()
+        self.assertEqual(self.plugin.settings["current_strategy"], main.DEFAULT_STRATEGIES[0]["args"])
+        self.assertNotIn("autotuned_strategy_name", self.plugin.settings)
+
+    @patch("zapret_deck.remote_fetcher.RemoteFetcher.sync")
+    @patch("main.fetch_remote_lists")
+    async def test_update_resources_updates_lists_and_strategies(self, mock_lists, mock_sync):
+        mock_lists.return_value = 6
+        mock_sync.return_value = {"success": True, "downloaded_count": 24, "count": 24}
+        res = await self.plugin.update_resources()
+        self.assertTrue(res["success"])
+        self.assertEqual(res["updated_lists"], 6)
+        self.assertEqual(res["updated_strategies"], 24)
+        mock_lists.assert_called_once()
+        mock_sync.assert_called_once_with(merge=True, generation="v2")
 
     @patch("zapret_deck.discord_fixer.fix_discord_openh264")
     @patch("zapret_deck.discord_fixer.get_discord_openh264_status")

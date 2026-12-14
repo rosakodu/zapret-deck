@@ -16,8 +16,6 @@ mkdir -p "${BUILD_DIR}/${PLUGIN_NAME}"
 cp plugin.json "${BUILD_DIR}/${PLUGIN_NAME}/"
 cp package.json "${BUILD_DIR}/${PLUGIN_NAME}/"
 cp main.py "${BUILD_DIR}/${PLUGIN_NAME}/"
-[ -f warp_manager.py ] && cp warp_manager.py "${BUILD_DIR}/${PLUGIN_NAME}/"
-[ -f zapret_manager.py ] && cp zapret_manager.py "${BUILD_DIR}/${PLUGIN_NAME}/"
 [ -f LICENSE ] && cp LICENSE "${BUILD_DIR}/${PLUGIN_NAME}/"
 cp README*.md "${BUILD_DIR}/${PLUGIN_NAME}/"
 
@@ -27,7 +25,7 @@ cp -r dist/* "${BUILD_DIR}/${PLUGIN_NAME}/dist/"
 
 mkdir -p "${BUILD_DIR}/${PLUGIN_NAME}/bin"
 cp -r bin/* "${BUILD_DIR}/${PLUGIN_NAME}/bin/"
-chmod +x "${BUILD_DIR}/${PLUGIN_NAME}/bin/nfqws" "${BUILD_DIR}/${PLUGIN_NAME}/bin/nfqws2" "${BUILD_DIR}/${PLUGIN_NAME}/bin/usque"
+chmod +x "${BUILD_DIR}/${PLUGIN_NAME}/bin/nfqws2" "${BUILD_DIR}/${PLUGIN_NAME}/bin/usque"
 
 mkdir -p "${BUILD_DIR}/${PLUGIN_NAME}/lists"
 cp -r lists/* "${BUILD_DIR}/${PLUGIN_NAME}/lists/"

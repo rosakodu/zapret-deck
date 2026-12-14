@@ -39,13 +39,13 @@ from zapret_deck.zapret_manager import ZapretManager, FWMARK, ACTIVE_GAME_FAKE_N
 
 class TestBatParser(unittest.TestCase):
     def test_parse_simple_strategy(self):
-        cmd = "--filter-tcp=80,443 --dpi-desync=split2"
+        cmd = "--filter-tcp=80,443 --lua-desync=multisplit:pos=1"
         res = parse_strategy_string(cmd)
         self.assertEqual(res.tcp_ports, "80,443")
         self.assertEqual(res.udp_ports, DEFAULT_UDP_PORTS)
         self.assertIn("--filter-tcp=80,443", res.clean_args)
-        self.assertIn("--dpi-desync=split2", res.clean_args)
-        self.assertEqual(res.clean_args_list, ["--filter-tcp=80,443", "--dpi-desync=split2"])
+        self.assertIn("--lua-desync=multisplit:pos=1", res.clean_args)
+        self.assertEqual(res.clean_args_list, ["--filter-tcp=80,443", "--lua-desync=multisplit:pos=1"])
 
     def test_extract_wf_ports(self):
         cmd = (
@@ -83,23 +83,26 @@ chcp 65001 >nul
 REM Flowseal style config
 set BIN=%~dp0bin\\
 set LISTS=%~dp0lists\\
+set LUA=%~dp0lua\\
 call service.bat load_game_filter
 
-start "zapret" /min "%BIN%winws.exe" ^
---wf-tcp=80,443,2053,8443 --wf-udp=443,50000-50100 ^
---filter-udp=443 --hostlist="%LISTS%\\list-general.txt" --dpi-desync=fake --dpi-desync-fake-quic="%BIN%\\quic_initial.bin" --new ^
---filter-tcp=80,443 --hostlist="%~dp0lists\\list-general.txt" --dpi-desync=fake,split2
+start "zapret" /min "%BIN%winws2.exe" ^
+--wf-tcp-out=80,443,2053,8443 --wf-udp-out=443,50000-50100 ^
+--lua-init=@"%LUA%blobs.lua" ^
+--filter-udp=443 --hostlist="%LISTS%\\list-general.txt" --lua-desync=fake:blob=quic_google:repeats=6 --new ^
+--filter-tcp=80,443 --hostlist="%~dp0lists\\list-general.txt" --lua-desync=multisplit:pos=1
 """
         res = parse_bat_content(bat_content, name="flowseal_test")
         self.assertEqual(res.name, "flowseal_test")
         self.assertEqual(res.tcp_ports, "80,443,2053,8443")
         self.assertEqual(res.udp_ports, "443,50000-50100")
         self.assertNotIn("start", res.clean_args)
-        self.assertNotIn("winws", res.clean_args)
+        self.assertNotIn("winws2", res.clean_args)
         self.assertNotIn("/min", res.clean_args)
-        self.assertNotIn("--wf-tcp", res.clean_args)
+        self.assertNotIn("--wf-tcp-out", res.clean_args)
+        self.assertIn('--lua-init="@%LUA%blobs.lua"', res.clean_args)
         self.assertIn('--hostlist="%LISTS%list-general.txt"', res.clean_args)
-        self.assertIn('--dpi-desync-fake-quic="%BIN%quic_initial.bin"', res.clean_args)
+        self.assertIn("--lua-desync=fake:blob=quic_google:repeats=6", res.clean_args)
 
     def test_clean_empty_filters(self):
         cmd = (
@@ -191,7 +194,7 @@ start "zapret" /min "%BIN%winws2.exe" --wf-tcp-out=80,443,%GameFilterTCP% --wf-u
         self.assertIn("--filter-tcp=1024-65535", res_tcp.clean_args_list)
         self.assertNotIn("--name=GameFilter UDP", res_tcp.clean_args_list)
 
-        # V1 strategy with pre-collapsed empty --filter-tcp= / --filter-udp= also drops empty groups
+        # Legacy v1 strategy flags are stripped so they never reach nfqws2
         v1_empty = (
             "--wf-tcp=80,443 --wf-udp=443 "
             "--filter-tcp=80,443 --dpi-desync=split2 --new "
@@ -200,7 +203,7 @@ start "zapret" /min "%BIN%winws2.exe" --wf-tcp-out=80,443,%GameFilterTCP% --wf-u
         )
         res_v1 = parse_strategy_string(v1_empty)
         self.assertEqual(res_v1.generation, "v1")
-        self.assertEqual(res_v1.clean_args_list, ["--filter-tcp=80,443", "--dpi-desync=split2"])
+        self.assertEqual(res_v1.clean_args_list, ["--filter-tcp=80,443"])
 
     def test_v2_parsing_and_quoted_name_token(self):
         bat = """@echo off
@@ -333,9 +336,7 @@ class TestZapretManagerIntegration(unittest.TestCase):
         os.makedirs(self.bin_dir, exist_ok=True)
         os.makedirs(self.lists_dir, exist_ok=True)
 
-        # Fake nfqws / nfqws2 binaries, lua script, and sample fakes
-        with open(os.path.join(self.bin_dir, "nfqws"), "w") as f:
-            f.write("#!/bin/sh\nexit 0\n")
+        # Fake nfqws2 binary, lua script, and sample fakes
         with open(os.path.join(self.bin_dir, "nfqws2"), "w") as f:
             f.write("#!/bin/sh\nexit 0\n")
         self.lua_dir = os.path.join(self.plugin_dir, "lua")
@@ -361,9 +362,10 @@ class TestZapretManagerIntegration(unittest.TestCase):
     ):
         mock_popen.return_value.poll.return_value = None
         strategy = (
-            '--wf-tcp=80,443,2053 --wf-udp=443,50000-50100 '
+            '--wf-tcp-out=80,443,2053 --wf-udp-out=443,50000-50100 '
+            '--lua-init=@"%LUA%blobs.lua" '
             '--filter-tcp=80,443 --hostlist="%LISTS%list.txt" '
-            '--dpi-desync-fake-quic="%BIN%quic.bin"'
+            '--blob=q:"%BIN%quic.bin" --lua-desync=fake:blob=q'
         )
         self.manager.start(strategy)
 
@@ -374,12 +376,12 @@ class TestZapretManagerIntegration(unittest.TestCase):
         self.assertTrue(mock_popen.called)
         called_args = mock_popen.call_args[0][0]
         self.assertNotIn("--daemon", called_args)
-        self.assertNotIn("--wf-tcp=80,443,2053", called_args)
-        self.assertNotIn("--wf-udp=443,50000-50100", called_args)
+        self.assertNotIn("--wf-tcp-out=80,443,2053", called_args)
+        self.assertNotIn("--wf-udp-out=443,50000-50100", called_args)
         expected_shared_lists = os.path.join(self.plugin_dir, "shared", "lists", "list.txt")
         expected_shared_bin = os.path.join(self.plugin_dir, "shared", "bin", "quic.bin")
         self.assertIn(f"--hostlist={expected_shared_lists}", called_args)
-        self.assertIn(f"--dpi-desync-fake-quic={expected_shared_bin}", called_args)
+        self.assertIn(f"--blob=q:{expected_shared_bin}", called_args)
 
     @patch("subprocess.Popen")
     @patch.object(ZapretManager, "is_nfqueue_busy", return_value=False)
@@ -390,16 +392,16 @@ class TestZapretManagerIntegration(unittest.TestCase):
         self, mock_run_cmd, mock_clear_nft, mock_setup_nft, mock_busy, mock_popen
     ):
         mock_popen.return_value.poll.return_value = 2
-        with self.assertRaisesRegex(RuntimeError, "nfqws exited with code 2"):
+        with self.assertRaisesRegex(RuntimeError, "nfqws2 exited with code 2"):
             self.manager.start("--filter-tcp=443")
         mock_setup_nft.assert_not_called()
         mock_clear_nft.assert_called_once()
         self.assertFalse(self.manager.is_running())
 
     def test_parse_strategy_method(self):
-        parsed = self.manager.parse_strategy("--wf-tcp=80,443 --filter-tcp=80,443 --dpi-desync=split2")
+        parsed = self.manager.parse_strategy("--wf-tcp-out=80,443 --filter-tcp=80,443 --lua-desync=multisplit:pos=1")
         self.assertEqual(parsed.tcp_ports, "80,443")
-        self.assertIn("--dpi-desync=split2", parsed.clean_args)
+        self.assertIn("--lua-desync=multisplit:pos=1", parsed.clean_args)
 
     @patch("subprocess.Popen")
     @patch.object(ZapretManager, "_owns_queue", return_value=True)
@@ -420,7 +422,7 @@ class TestZapretManagerIntegration(unittest.TestCase):
         )
         self.manager.start(v2_strategy)
 
-        mock_setup_nft.assert_called_once_with("80,443", "443", generation="v2")
+        mock_setup_nft.assert_called_once_with("80,443", "443")
         called_args = mock_popen.call_args[0][0]
         called_kwargs = mock_popen.call_args[1]
 
@@ -444,7 +446,7 @@ class TestZapretManagerIntegration(unittest.TestCase):
     @patch.object(ZapretManager, "clear_nftables")
     @patch.object(ZapretManager, "_run_cmd", return_value=(0, "", ""))
     def test_setup_nftables_includes_fwmark_loop_guard(self, mock_run_cmd, mock_clear):
-        self.manager.setup_nftables(tcp_ports="80,443", udp_ports="443", enable_game_filter=True, generation="v2")
+        self.manager.setup_nftables(tcp_ports="80,443", udp_ports="443", enable_game_filter=True)
         add_rule_cmds = [
             c[0][0] for c in mock_run_cmd.call_args_list
             if c[0][0][:3] == ["nft", "add", "rule"]

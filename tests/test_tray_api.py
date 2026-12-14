@@ -89,7 +89,7 @@ class MockPlugin:
             "restarted": restart,
         }
 
-    async def sync_remote_strategies(self, repo=None, branch=None, generation="v1"):
+    async def sync_remote_strategies(self, repo=None, branch=None, generation="v2"):
         return {
             "success": True,
             "count": 2,
@@ -130,7 +130,7 @@ class TestZapretDeckApi(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(status)
         self.assertFalse(status.get("zapret_enabled"))
         self.assertEqual(status.get("current_strategy_name"), "Test Strategy")
-        self.assertEqual(status.get("version"), "1.3.0")
+        self.assertEqual(status.get("version"), "1.4.0")
 
     async def test_daemon_strategies(self):
         strategies = await asyncio.to_thread(self.client.get_strategies)
@@ -191,7 +191,7 @@ class TestZapretDeckApi(unittest.IsolatedAsyncioTestCase):
 
         sync_default = await asyncio.to_thread(self._raw_request, "POST", "/api/sync_strategies")
         self.assertEqual(sync_default[0], 200)
-        self.assertEqual(sync_default[1]["generations"], ["v1"])
+        self.assertEqual(sync_default[1]["generations"], ["v2"])
 
         sync_v2 = await asyncio.to_thread(
             self.client.sync_strategies,
@@ -205,7 +205,7 @@ class TestZapretDeckApi(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sync_v2["branch"], "2.0.0")
 
         bad_gen = await asyncio.to_thread(
-            self._raw_request, "POST", "/api/sync_strategies", {"generation": "v3"}
+            self._raw_request, "POST", "/api/sync_strategies", {"generation": "v1"}
         )
         self.assertEqual(bad_gen[0], 400)
 

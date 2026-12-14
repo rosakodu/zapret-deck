@@ -118,9 +118,9 @@ class ZapretDeckApiClient:
         self,
         repo: Optional[str] = None,
         branch: Optional[str] = None,
-        generation: str = "v1",
+        generation: str = "v2",
     ) -> Optional[Dict[str, Any]]:
-        """Triggers remote strategy synchronization (v1 or v2)."""
+        """Triggers remote strategy synchronization (nfqws2)."""
         payload: Dict[str, Any] = {"generation": generation}
         if repo is not None:
             payload["repo"] = repo

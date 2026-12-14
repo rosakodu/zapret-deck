@@ -30,7 +30,7 @@ echo "==> 4. Копирование файлов на Steam Deck..."
 sshpass -p "$DECK_PASS" scp -o StrictHostKeyChecking=no -r "$TEMP_DEPLOY_DIR"/* "${DECK_USER}@${DECK_IP}:${DEST_DIR}/"
 
 echo "==> 5. Исправление прав доступа на бинарники..."
-sshpass -p "$DECK_PASS" ssh -o StrictHostKeyChecking=no "${DECK_USER}@${DECK_IP}" "chmod +x '${DEST_DIR}/bin/nfqws' '${DEST_DIR}/bin/nfqws2' '${DEST_DIR}/bin/usque'"
+sshpass -p "$DECK_PASS" ssh -o StrictHostKeyChecking=no "${DECK_USER}@${DECK_IP}" "chmod +x '${DEST_DIR}/bin/nfqws2' '${DEST_DIR}/bin/usque'"
 
 echo "==> 6. Перезапуск Decky Loader..."
 # Пытаемся перезапустить decky службу (обычно это plugin_loader.service или decky.service)
